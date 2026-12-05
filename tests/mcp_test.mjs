@@ -40,7 +40,8 @@ const init = await rpc("initialize", { protocolVersion: "2025-03-26" });
 assert.equal(init.result.protocolVersion, "2025-03-26");
 assert.equal(await handleRpc({ jsonrpc: "2.0", method: "notifications/initialized" }, store), null);
 const tools = (await rpc("tools/list")).result.tools;
-assert.equal(tools.length, 8);
+assert.equal(tools.length, 9);
+assert.ok(tools.some((t) => t.name === "update_rules"));
 assert.equal((await rpc("nope")).error.code, -32601);
 assert.equal((await rpc("tools/call", { name: "nope" })).error.code, -32602);
 

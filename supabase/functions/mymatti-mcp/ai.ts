@@ -126,6 +126,9 @@ Ingen opskrift må indeholde disse allergener – heller ikke skjult i sammensat
 Brug IKKE lagervarer, der indeholder allergenerne. Er du i tvivl om en vare, så udelad den.
 ${opts.traces}
 
+HUSSTANDENS UNDGÅ-LISTE (ikke allergier, men undgå dem – også i færdigvarer, så vælg alternativer uden):
+${(opts.avoid ?? []).map((r: Any) => `- ${r.name}${r.aliases.length ? ` (også kaldet ${r.aliases.join(", ")})` : ""}`).join("\n") || "- Ingen."}
+${opts.rules_text ? `ØVRIGE REGLER: ${opts.rules_text}\n` : ""}
 KAN IKKE LIDE (undgå hvis muligt):
 ${profile.dislikes.map((d) => `- ${d}`).join("\n") || "- Ingen."}
 
@@ -150,7 +153,7 @@ FORMAT:
 }
 
 /** Validér AI-svaret mod det faktiske lager og kør det uafhængige allergitjek. */
-export function finalizeRecipe(recipe: Any, inventory: Any[], profile: Profile): Any {
+export function finalizeRecipe(recipe: Any, inventory: Any[], profile: Profile, avoid: L.AvoidRule[] = []): Any {
   const stock = new Map(inventory.map((i) => [i.id, i]));
   recipe.ingredients = (Array.isArray(recipe.ingredients) ? recipe.ingredients : []).filter((i: Any) => i && typeof i === "object");
   for (const ing of recipe.ingredients) {
@@ -177,10 +180,17 @@ export function finalizeRecipe(recipe: Any, inventory: Any[], profile: Profile):
     if (who.length) hits.push(`${L.allergenLabel(key)} (${who.join(", ")}) – angivet af AI`);
   }
   recipe.allergy_hits = hits;
+  // Undgå-listen er en advarsel, ikke en afvisning – den holdes adskilt fra allergy_hits.
+  recipe.avoid_hits = avoidRecipeHits(recipe, avoid);
   return recipe;
+}
+
+export function avoidRecipeHits(recipe: Any, avoid: L.AvoidRule[]): string[] {
+  const texts = [recipe.title ?? "", ...(recipe.ingredients ?? []).map((i: Any) => i.name ?? "")];
+  return [...new Set(texts.flatMap((t) => L.avoidHits(t, avoid).map((name) => `${name} – fundet i «${t}»`)))];
 }
 
 export async function generateRecipes(key: string, model: string, inventory: Any[], profile: Profile, opts: Any): Promise<Any[]> {
   const raw = await call(key, model, [{ text: buildRecipePrompt(inventory, profile, opts) }], RECIPES_SCHEMA, 0.7);
-  return raw.map((r) => finalizeRecipe(r, inventory, profile));
+  return raw.map((r) => finalizeRecipe(r, inventory, profile, opts.avoid ?? []));
 }

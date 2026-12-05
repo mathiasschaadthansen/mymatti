@@ -10,6 +10,8 @@ const INSTRUCTIONS = `Mymatti er en dansk families madlager, allergier og indkø
 - "taaler_alligevel" er undtagelser, personen godt kan tåle (fx mandler trods nøddeallergi); check_allergens tager højde for dem.
 - Kald check_allergens med alle ingredienser, før du foreslår en ret eller et produkt, og foreslå aldrig noget, der giver en advarsel.
   Tjekket er ordbaseret og kan overse noget: brug også din egen viden om skjulte allergener, og bed brugeren læse varedeklarationen.
+- Undgå varer på undgå-listen, og bed brugeren tjekke varedeklarationen. Undgå-listen er husstandens egne regler, ikke allergier:
+  "undgaa_advarsel" er en advarsel, ikke en afvisning. "oevrige_regler" er husstandens øvrige regler i fritekst.
 - Brug lagerets varer først, især dem der udløber snart. Opdatér lageret med update_inventory, når brugeren har lavet en ret.
 - Du må aldrig bestille eller betale. Indkøb lægges på listen eller i kurven; brugeren gennemfører selv hos Bilka ToGo.`;
 
@@ -34,7 +36,7 @@ const TOOLS: Any[] = [
   },
   {
     name: "check_allergens",
-    description: "Tjek ingredienser eller produktnavne mod familiens allergier. Returnerer en advarsel pr. tekst, der rammer. Kald den før hvert forslag til ret eller produkt.",
+    description: "Tjek ingredienser eller produktnavne mod familiens allergier og husstandens undgå-liste. Returnerer allergiadvarsler pr. tekst, der rammer, og separat undgaa_advarsel for undgå-listen. Kald den før hvert forslag til ret eller produkt.",
     inputSchema: {
       type: "object",
       properties: {
@@ -138,6 +140,29 @@ const TOOLS: Any[] = [
       required: ["title", "ingredients", "steps"],
     },
   },
+  {
+    name: "update_rules",
+    description: "Ret husstandens regler: tilføj eller ret poster på undgå-listen (ingredienser og tilsætningsstoffer, husstanden vil undgå, fx E250 – ikke allergier), fjern poster, eller sæt de øvrige regler i fritekst.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        add: {
+          type: "array",
+          description: "Poster at tilføje. Findes navnet allerede, erstattes dens aliaser.",
+          items: {
+            type: "object",
+            properties: {
+              name: { ...str, description: "Fx 'E250' eller 'Palmeolie'" },
+              aliases: { type: "array", items: str, description: "Andre navne, der skal fanges, fx 'natriumnitrit', 'nitrit'" },
+            },
+            required: ["name"],
+          },
+        },
+        remove: { type: "array", items: str, description: "Navne på poster, der skal fjernes" },
+        oevrige_regler: { ...str, description: "Erstatter husstandens øvrige regler i fritekst. Tom tekst fjerner dem." },
+      },
+    },
+  },
 ];
 
 const list = (v: unknown): Any[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
@@ -158,6 +183,8 @@ function household(state: State): Any {
       spor_af: state.settings.traces_ok ? "Varer mærket 'kan indeholde spor af' er i orden." : "Undgå også varer mærket 'kan indeholde spor af'.",
       varevalg: state.settings.shop_prefs || null,
       personer: state.settings.persons,
+      undgaa: state.settings.undgaa,
+      oevrige_regler: state.settings.oevrige_regler || null,
     },
     lager: [...state.inventory]
       .sort((a: Any, b: Any) => (L.daysLeft(a) ?? 9999) - (L.daysLeft(b) ?? 9999))
@@ -165,10 +192,12 @@ function household(state: State): Any {
         id: i.id, vare: i.name, maengde: L.fmtQty(i.qty, i.unit), placering: i.location, kategori: i.category,
         udloeber: i.expires, dage_tilbage: L.daysLeft(i), minimum: i.min_qty ? L.fmtQty(i.min_qty, i.unit) : null,
         allergi_advarsel: L.checkText(i.name, profile),
+        undgaa_advarsel: L.avoidHits(i.name, state.settings.undgaa),
       })),
     indkoebsliste: state.shopping.map((e: Any) => ({
       id: e.id, vare: e.name, maengde: e.amount || null, grund: e.reason || null, i_kurv: e.in_cart,
       allergi_advarsel: L.checkText(e.name, profile),
+      undgaa_advarsel: L.avoidHits(e.name, state.settings.undgaa),
     })),
     budget: budget ? { maaned_kr: budget, brugt_kr: L.monthSpent(state) } : null,
     gemte_opskrifter: state.saved_recipes.map((r: Any) => r.title),
@@ -176,6 +205,13 @@ function household(state: State): Any {
 }
 
 type Result = { out: Any; save?: boolean; error?: boolean };
+
+/** Undgå-listens træf for hver tekst, der rammer en post. Altid en advarsel – aldrig en afvisning. */
+function avoidWarnings(state: State, texts: string[], key: "tekst" | "vare"): Any[] {
+  return texts
+    .map((t) => ({ [key]: t, rammer: L.avoidHits(t, state.settings.undgaa) }))
+    .filter((r) => r.rammer.length);
+}
 
 export function callTool(state: State, name: string, args: Any): Result {
   args = args && typeof args === "object" ? args : {};
@@ -197,6 +233,7 @@ export function callTool(state: State, name: string, args: Any): Result {
         out: {
           tjekket_for: profile.names, antal_tjekket: texts.length, advarsler: warnings,
           ok: warnings.length === 0,
+          undgaa_advarsel: avoidWarnings(state, texts, "tekst"),
           note: state.family.length
             ? "Ordbaseret tjek – kan overse skjulte allergener. Brugeren skal læse varedeklarationen."
             : "Der er ikke oprettet familiemedlemmer, så intet er tjekket. Bed brugeren oprette allergier i web-appen.",
@@ -206,7 +243,13 @@ export function callTool(state: State, name: string, args: Any): Result {
     case "add_to_inventory": {
       const added = list(args.items).map((raw) => L.addItem(state, raw)).filter(Boolean);
       L.syncStaples(state);
-      return { save: added.length > 0, out: { lagt_paa_lager: added.map((i: Any) => `${i.name}: ${L.fmtQty(i.qty, i.unit)}`) } };
+      return {
+        save: added.length > 0,
+        out: {
+          lagt_paa_lager: added.map((i: Any) => `${i.name}: ${L.fmtQty(i.qty, i.unit)}`),
+          undgaa_advarsel: avoidWarnings(state, added.map((i: Any) => i.name), "vare"),
+        },
+      };
     }
     case "update_inventory": {
       const done: string[] = [], missing: string[] = [];
@@ -252,7 +295,10 @@ export function callTool(state: State, name: string, args: Any): Result {
         const hits = L.checkText(String(it.name), profile);
         if (hits.length) warnings.push({ vare: it.name, advarsler: hits });
       }
-      return { save: added.length > 0, out: { lagt_paa_listen: added, allergi_advarsler: warnings } };
+      return {
+        save: added.length > 0,
+        out: { lagt_paa_listen: added, allergi_advarsler: warnings, undgaa_advarsel: avoidWarnings(state, added, "vare") },
+      };
     }
     case "update_shopping_list": {
       const done: string[] = [], missing: string[] = [];
@@ -301,10 +347,32 @@ export function callTool(state: State, name: string, args: Any): Result {
       };
       if (!recipe.title || !recipe.ingredients.length) return { error: true, out: "Opskriften mangler titel eller ingredienser." };
       const hits = L.checkRecipe(recipe, L.familyProfile(state));
-      if (hits.length) return { error: true, out: { afvist: "Opskriften rammer familiens allergier og er ikke gemt.", advarsler: hits } };
+      const avoid = avoidWarnings(state, [recipe.title, ...recipe.ingredients.map((i) => i.name)], "tekst");
+      if (hits.length) {
+        return { error: true, out: { afvist: "Opskriften rammer familiens allergier og er ikke gemt.", advarsler: hits, undgaa_advarsel: avoid } };
+      }
       recipe.allergens = [...new Set(recipe.ingredients.flatMap((i) => L.allergensIn(i.name)))];
       state.saved_recipes = [...state.saved_recipes.filter((r: Any) => r.title !== recipe.title), recipe];
-      return { save: true, out: { gemt: recipe.title } };
+      // Undgå-listen afviser aldrig en opskrift – den giver kun en advarsel.
+      return { save: true, out: { gemt: recipe.title, undgaa_advarsel: avoid } };
+    }
+    case "update_rules": {
+      const added: string[] = [], removed: string[] = [], missing: string[] = [];
+      try {
+        for (const r of list(args.add)) added.push(L.upsertAvoid(state, r).name);
+      } catch (err) {
+        return { error: true, out: (err as Error).message };
+      }
+      for (const n of Array.isArray(args.remove) ? args.remove : []) (L.removeAvoid(state, n) ? removed : missing).push(String(n));
+      const textChanged = typeof args.oevrige_regler === "string";
+      if (textChanged) state.settings.oevrige_regler = String(args.oevrige_regler).trim().slice(0, 1000);
+      return {
+        save: added.length > 0 || removed.length > 0 || textChanged,
+        out: {
+          tilfoejet: added, fjernet: removed, ikke_fundet: missing,
+          undgaa: state.settings.undgaa, oevrige_regler: state.settings.oevrige_regler || null,
+        },
+      };
     }
     default:
       return { error: true, out: `Ukendt værktøj: ${name}` };

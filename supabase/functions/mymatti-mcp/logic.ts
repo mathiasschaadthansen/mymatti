@@ -40,7 +40,76 @@ export function normalizeState(state: Any): State {
     shop_prefs: "Vælg økologisk, når det findes", traces_ok: true,
   };
   for (const [key, def] of Object.entries(defaults)) if (!(key in s.settings)) s.settings[key] = def;
+  s.settings.undgaa = normalizeAvoidList(s.settings.undgaa);
+  if (typeof s.settings.oevrige_regler !== "string") s.settings.oevrige_regler = "";
   return s;
+}
+
+// ------------------------------------------------------- husstandsregler
+// "Undgå"-listen er husstandens egne regler om ingredienser og tilsætningsstoffer (fx E250).
+// Den er IKKE allergier: et træk giver kun en advarsel, aldrig en afvisning.
+export type AvoidRule = { name: string; aliases: string[] };
+export const MAX_AVOID = 100;
+
+const cleanTerm = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+
+export function normalizeAvoidList(v: unknown): AvoidRule[] {
+  const out: AvoidRule[] = [];
+  for (const raw of Array.isArray(v) ? v : []) {
+    const name = cleanTerm(raw?.name);
+    if (!name || out.some((r) => r.name.toLowerCase() === name.toLowerCase())) continue;
+    const list = Array.isArray(raw?.aliases) ? raw.aliases : String(raw?.aliases ?? "").split(/[,;\n]+/);
+    const aliases = [...new Set(list.map(cleanTerm).filter((a: string) => a && a.toLowerCase() !== name.toLowerCase()))]
+      .slice(0, 30) as string[];
+    out.push({ name, aliases });
+    if (out.length >= MAX_AVOID) break;
+  }
+  return out;
+}
+
+/** Små bogstaver, og E-numre skrevet "E 250", "E-250" eller "e250" bliver alle til "e250". */
+export function normalizeForAvoid(text: string): string {
+  return String(text ?? "").toLowerCase().replace(/(?<![\p{L}\p{N}])e[\s\-.]*(\d{3,4}[a-z]?)(?![\p{N}])/gu, "e$1");
+}
+
+const E_NUMBER = /^e\d{3,4}[a-z]?$/;
+
+function termMatches(term: string, text: string): boolean {
+  const t = normalizeForAvoid(term);
+  if (!t) return false;
+  // E-numre og korte ord skal stå alene, så "E250" ikke rammer "E2500", og "is" ikke rammer "ris".
+  if (E_NUMBER.test(t) || t.length < 4) {
+    const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "u").test(text);
+  }
+  // Længere ord må gerne stå inde i sammensatte ord, fx "nitrit" i "natriumnitrit".
+  return text.includes(t);
+}
+
+/** Navnene på de undgå-poster, som teksten rammer (via navn eller alias). */
+export function avoidHits(text: string, rules: AvoidRule[]): string[] {
+  const norm = normalizeForAvoid(text);
+  return rules.filter((r) => [r.name, ...r.aliases].some((term) => termMatches(term, norm))).map((r) => r.name);
+}
+
+export function upsertAvoid(state: State, rule: Any): AvoidRule {
+  const [clean] = normalizeAvoidList([rule]);
+  if (!clean) throw new Error("Undgå-posten skal have et navn.");
+  const list: AvoidRule[] = state.settings.undgaa;
+  const i = list.findIndex((r) => r.name.toLowerCase() === clean.name.toLowerCase());
+  if (i >= 0) list[i] = clean;
+  else {
+    if (list.length >= MAX_AVOID) throw new Error(`Der kan højst være ${MAX_AVOID} poster på undgå-listen.`);
+    list.push(clean);
+  }
+  return clean;
+}
+
+export function removeAvoid(state: State, name: unknown): boolean {
+  const key = cleanTerm(name).toLowerCase();
+  const before = state.settings.undgaa.length;
+  state.settings.undgaa = state.settings.undgaa.filter((r: AvoidRule) => r.name.toLowerCase() !== key);
+  return state.settings.undgaa.length < before;
 }
 
 // ------------------------------------------------------------------ enheder
