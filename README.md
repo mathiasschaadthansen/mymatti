@@ -16,6 +16,10 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
 - **Tilbagekaldte produkter** – Fødevarestyrelsens tilbagekald holdes op mod lageret og allergierne.
 - **Claude** – samme data kan bruges fra Claude som brugerdefineret connector (MCP).
 
+- **Undgå-liste** – husstandens egne regler om ingredienser og tilsætningsstoffer, fx E250 med aliaserne
+  natriumnitrit, nitrit og nitritsalt. Varer og opskrifter, der rammer listen, får en advarsel – men bliver aldrig
+  afvist; det gør kun allergier. Øvrige regler kan skrives i fritekst. Begge findes under Familie → Indstillinger.
+
 Allergitjekket er en hjælp, ikke en garanti. Læs altid varedeklarationen.
 
 ## Opbygning
@@ -35,6 +39,13 @@ Serverens filer: `index.ts` (indgange og login), `api.ts` (handlinger bag siden)
 Hver husstand har en tilfældig kode, som indtastes én gang pr. telefon og står under Familie i appen.
 Koden selv gemmes ingen steder – kun dens SHA-256. Den kan ikke genskabes, hvis den bliver væk.
 
+### Husstandsregler
+
+`settings.undgaa` er en liste af `{ name, aliases }`, og `settings.oevrige_regler` er fritekst. Matchingen
+(`avoidHits` i `logic.ts`) ser bort fra store/små bogstaver og skriver E-numre om, så "E 250", "E-250" og "e250"
+er det samme. E-numre og ord under fire bogstaver skal stå alene; længere ord rammer også inde i sammensatte ord.
+Træf vises som `undgaa_advarsel` hos Claude og `avoid`/`avoid_hits` i webappen – adskilt fra allergiadvarslerne.
+
 ### Claude-connectoren
 
 Adressen er `https://<projekt>.supabase.co/functions/v1/mymatti-mcp/<husstandskode>` og tilføjes på
@@ -47,6 +58,7 @@ Adressen er hemmelig: alle med den kan læse og rette husstandens data.
 DEMO=1 node scripts/dev-server.mjs   # siden og API'et lokalt på http://localhost:8788 (data i hukommelsen)
 node tests/api_test.mjs              # API-handlingerne
 node tests/mcp_test.mjs              # Claude-værktøjerne, og at allergireglerne stemmer med Python
+node tests/rules_test.mjs            # undgå-listen og at allergitjekket er uændret
 pip install pytest && python -m pytest   # allergireglerne i mymatti/core.py
 ```
 

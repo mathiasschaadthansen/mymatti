@@ -169,7 +169,8 @@ function viewLager(v) {
   if (!shown.length) html += `<p class="muted">${v.inventory.length ? `Ingen varer i ${esc(S.where.toLowerCase())}.` : "Ingen varer endnu."}</p>`;
   html += shown.map((i) => {
     const step = STEP[i.unit] ?? 1;
-    const details = [esc(i.location), freshness(i), i.min_qty ? `📌 min. ${fmt(i.min_qty, i.unit)}` : ""].filter(Boolean).join(" · ");
+    const details = [esc(i.location), freshness(i), i.min_qty ? `📌 min. ${fmt(i.min_qty, i.unit)}` : "",
+      i.avoid?.length ? `<span class="avoid-text">⛔ undgå: ${esc(i.avoid.join(", "))}</span>` : ""].filter(Boolean).join(" · ");
     return `<div class="card${i.low ? " alert" : ""}"><div class="item-head"><b>${esc(i.name)}${i.warnings.length ? " ⚠️" : ""}</b><span class="qty">${fmt(i.qty, i.unit)}</span></div>
       <div class="item-foot"><p class="muted">${details}</p>
       <div class="actions"><button class="square" data-act="adjust" data-id="${i.id}" data-delta="${-step}" aria-label="Brugt ${fmt(step, i.unit)} ${esc(i.name)}">−</button>
@@ -184,6 +185,7 @@ function recipeCard(r, v, saved) {
   let html = `<div class="card"><h3>${esc(r.title)}</h3>
     <p class="muted">⏱ ${esc(r.time_min ?? "?")} min · 👥 ${esc(r.servings ?? "?")} pers. · ${missing.length ? `🛒 mangler ${missing.length}` : "✅ alt på lager"}</p>`;
   if (r.allergy_hits?.length) html += `<div class="card alert"><b>Indeholder allergener for familien</b><ul class="plain">${r.allergy_hits.map((h) => `<li class="alert-text">${esc(h)}</li>`).join("")}</ul></div>`;
+  if (r.avoid_hits?.length) html += `<div class="card warn"><b>Står på jeres undgå-liste</b><ul class="plain">${r.avoid_hits.map((h) => `<li>${esc(h)}</li>`).join("")}</ul><p class="muted">Ikke en allergi – tjek varedeklarationen, eller vælg et alternativ.</p></div>`;
   else if (r.eaters?.length) html += `<p class="muted">Allergitjekket for: ${esc(r.eaters.join(", "))}</p>`;
   html += `<p>${esc(r.description ?? "")}</p><details><summary>Ingredienser og fremgangsmåde</summary><div class="stack">
     <ul class="plain">${r.ingredients.map((i) => `<li>${i.in_stock ? "✅" : "🛒"} ${esc(i.amount)} ${esc(i.name)}</li>`).join("")}</ul>
@@ -234,6 +236,9 @@ function claudePrompt(v) {
   let p = "Fyld min kurv hos BilkaToGo med denne indkøbsliste. Vælg det billigste produkt, der passer, og vis mig dine valg og usikre varer, før du lægger noget i kurven. Du må ikke bestille eller betale – det gør jeg selv.";
   if (avoid.length) p += `\nVigtigt: Familien har allergi over for: ${avoid.join(", ")}. Vælg kun produkter uden disse allergener som ingrediens, og fortæl mig, hvis du er i tvivl om en vare. ${v.settings.traces_ok ? "Varer mærket 'kan indeholde spor af' er i orden." : "Undgå også varer mærket 'kan indeholde spor af'."}`;
   if (v.settings.shop_prefs) p += `\nØnsker til varevalg: ${v.settings.shop_prefs}.`;
+  const rules = (v.settings.undgaa ?? []).map((r) => r.aliases.length ? `${r.name} (${r.aliases.join(", ")})` : r.name);
+  if (rules.length) p += `\nUndgå helst produkter med: ${rules.join("; ")}. Det er ikke allergier, men tjek varedeklarationen og vælg et alternativ uden.`;
+  if (v.settings.oevrige_regler) p += `\nØvrige regler: ${v.settings.oevrige_regler}`;
   return `${p}\n\n${shoppingText(v)}`;
 }
 
@@ -247,7 +252,8 @@ function viewIndkob(v) {
     if (!entries.length) continue;
     html += `<h2>${esc(cat)}</h2>` + entries.map((e) => `<div class="card${e.in_cart ? " done" : ""}"><div class="item-foot"><label class="check"><input type="checkbox" data-change="cart" data-id="${e.id}"${e.in_cart ? " checked" : ""}><span><b>${esc(e.name)}</b>${e.amount ? ` · ${esc(e.amount)}` : ""}</span></label>
       <div class="actions"><a class="btn" href="${esc(e.bilka_url)}" target="_blank" rel="noopener" aria-label="Find ${esc(e.name)} hos Bilka">Bilka</a><button class="square danger" data-act="shop-remove" data-id="${e.id}" aria-label="Fjern ${esc(e.name)}">✕</button></div></div>
-      ${e.warnings.length ? `<p class="alert-text">⚠️ ${esc(e.warnings.join("; "))}</p>` : e.reason ? `<p class="muted">${esc(e.reason)}</p>` : ""}</div>`).join("");
+      ${e.warnings.length ? `<p class="alert-text">⚠️ ${esc(e.warnings.join("; "))}</p>` : e.reason ? `<p class="muted">${esc(e.reason)}</p>` : ""}
+      ${e.avoid?.length ? `<p class="avoid-text">⛔ Undgå: ${esc(e.avoid.join(", "))} – tjek varedeklarationen</p>` : ""}</div>`).join("");
   }
   const inCart = v.shopping.filter((e) => e.in_cart).length;
   html += `<p class="muted">${inCart} af ${v.shopping.length} lagt i kurven. Sæt flueben, når en vare er i kurven.</p>
@@ -278,7 +284,14 @@ function viewFamilie(v) {
       <label>Månedligt madbudget (kr.) – 0 hvis I ikke har et<input name="budget_month" type="number" min="0" step="100" value="${v.settings.budget_month}"></label>
       <label>Ønsker til varevalg ved indkøb<input name="shop_prefs" maxlength="200" value="${esc(v.settings.shop_prefs)}"></label>
       <label class="check"><input type="checkbox" name="traces_ok"${v.settings.traces_ok ? " checked" : ""}>Varer mærket “kan indeholde spor af …” er i orden</label>
+      <label>Øvrige regler (fritekst)<textarea name="oevrige_regler" maxlength="1000" placeholder="Fx helst ikke kød mere end to gange om ugen">${esc(v.settings.oevrige_regler ?? "")}</textarea></label>
       <button class="primary">Gem indstillinger</button></form>
+    <h2>Undgå-liste</h2><div class="card"><p class="muted">Ingredienser og tilsætningsstoffer, I vil undgå – fx E250. Det er ikke allergier: varerne får en advarsel, men bliver ikke afvist.</p>
+      ${(v.settings.undgaa ?? []).length ? `<ul class="plain">${v.settings.undgaa.map((r) => `<li class="item-foot"><span><b>${esc(r.name)}</b>${r.aliases.length ? `<br><span class="muted">også: ${esc(r.aliases.join(", "))}</span>` : ""}</span>
+        <button class="square danger" data-act="avoid-remove" data-name="${esc(r.name)}" aria-label="Fjern ${esc(r.name)} fra undgå-listen">✕</button></li>`).join("")}</ul>` : `<p>Listen er tom.</p>`}
+      <form class="stack" data-form="avoid-add"><div class="row"><label class="grow">Navn<input name="name" required maxlength="60" placeholder="Fx E250"></label></div>
+        <label>Andre navne (adskil med komma)<input name="aliases" maxlength="600" placeholder="Fx natriumnitrit, nitrit, nitritsalt"></label>
+        <button>Tilføj til undgå-listen</button></form></div>
     <h2>Husstandskode</h2><div class="card"><p class="muted">Koden giver adgang til alle jeres data. Del den kun med dem, der skal bruge appen.</p>
       <details><summary>Vis koden</summary><div class="stack"><pre id="code">${esc(S.code)}</pre><button data-act="copy" data-target="code">Kopiér koden</button></div></details>
       <details><summary>Tilslut Claude</summary><div class="stack"><p class="muted">Tilføj denne adresse som brugerdefineret connector i Claude. Så kan Claude se og rette lager og indkøbsliste.</p>
@@ -354,6 +367,7 @@ const ACTIONS = {
   "member-edit": (d) => sheetMember(S.view.family.find((m) => m.id === d.id) ?? {}),
   "member-delete": async (d) => { if (await api("family_delete", { id: d.id })) closeSheet(); },
   "shop-remove": (d) => api("shopping_remove", { id: d.id }),
+  "avoid-remove": (d) => api("avoid_remove", { name: d.name }),
   "recipe-shop": async (d) => { const r = await api("recipe_shop", { id: d.id }); if (r) toast(`${r.added} vare(r) lagt på indkøbslisten`); },
   "recipe-save": async (d) => { if (await api("recipe_save", { id: d.id })) toast("Opskrift gemt"); },
   "recipe-delete": (d) => api("recipe_delete", { id: d.id }),
@@ -379,7 +393,8 @@ const FORMS = {
     const member = { id: form.dataset.id || undefined, name: f.get("name"), allergies: f.getAll("allergy"), other_allergies: f.get("other_allergies"), dislikes: f.get("dislikes"), tolerates: f.get("tolerates") };
     if (await api("family_save", { member })) closeSheet();
   },
-  settings: async (f) => { if (await api("settings_save", { persons: f.get("persons"), budget_month: f.get("budget_month"), shop_prefs: f.get("shop_prefs"), traces_ok: f.get("traces_ok") === "on" })) toast("Indstillinger gemt"); },
+  settings: async (f) => { if (await api("settings_save", { persons: f.get("persons"), budget_month: f.get("budget_month"), shop_prefs: f.get("shop_prefs"), traces_ok: f.get("traces_ok") === "on", oevrige_regler: f.get("oevrige_regler") })) toast("Indstillinger gemt"); },
+  "avoid-add": async (f) => { if (await api("avoid_add", { name: f.get("name"), aliases: f.get("aliases") })) toast(`${f.get("name").trim()} er på undgå-listen`); },
   "shop-add": (f) => api("shopping_add", { name: f.get("name"), amount: f.get("amount"), category: f.get("category") }),
   order: async (f) => { const r = await api("order_complete", { amount: num(f.get("amount")) }); if (r) toast(`${r.received.length} vare(r) lagt på lager`); },
   generate: async (f) => {

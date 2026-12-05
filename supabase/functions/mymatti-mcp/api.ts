@@ -2,7 +2,7 @@
 import * as L from "./logic.ts";
 import type { Any, State } from "./logic.ts";
 import { ALLERGENS } from "./allergens.ts";
-import { AIError, finalizeRecipe, generateRecipes, parseItemsImage, parseItemsText } from "./ai.ts";
+import { AIError, avoidRecipeHits, finalizeRecipe, generateRecipes, parseItemsImage, parseItemsText } from "./ai.ts";
 import { fetchRecalls, PAGE, relevant } from "./recalls.ts";
 
 export type Deps = { geminiKey: string; geminiModel: string };
@@ -56,6 +56,7 @@ export function view(state: State, deps: Deps): Any {
     ingredients: (r.ingredients ?? []).map((i: Any) => ({ ...i, in_stock: stock.has(i.inventory_id) })),
   });
   const budget = Number(state.settings.budget_month) || 0;
+  const avoidRules: L.AvoidRule[] = state.settings.undgaa;
   const template = String(state.settings.bilka_url || "").includes("{q}") ? state.settings.bilka_url : "https://www.bilkatogo.dk/s/?query={q}";
   return {
     today: L.today(),
@@ -71,13 +72,19 @@ export function view(state: State, deps: Deps): Any {
     settings: state.settings,
     inventory: [...state.inventory]
       .sort((a: Any, b: Any) => (L.daysLeft(a) ?? 9999) - (L.daysLeft(b) ?? 9999) || a.name.localeCompare(b.name, "da"))
-      .map((i: Any) => ({ ...i, days_left: L.daysLeft(i), warnings: L.checkText(i.name, profile), low: !!(i.min_qty && i.qty < i.min_qty) })),
+      .map((i: Any) => ({
+        ...i, days_left: L.daysLeft(i), warnings: L.checkText(i.name, profile), avoid: L.avoidHits(i.name, avoidRules),
+        low: !!(i.min_qty && i.qty < i.min_qty),
+      })),
     shopping: state.shopping.map((e: Any) => ({
-      ...e, warnings: L.checkText(e.name, profile), bilka_url: template.replace("{q}", encodeURIComponent(e.name)),
+      ...e, warnings: L.checkText(e.name, profile), avoid: L.avoidHits(e.name, avoidRules),
+      bilka_url: template.replace("{q}", encodeURIComponent(e.name)),
     })),
     budget: { month: budget, spent: L.monthSpent(state) },
-    suggestions: state.suggestions.map(recipe),
-    saved_recipes: state.saved_recipes.map((r: Any) => recipe({ ...r, allergy_hits: L.checkRecipe(r, profile) })),
+    suggestions: state.suggestions.map((r: Any) => recipe({ ...r, avoid_hits: avoidRecipeHits(r, avoidRules) })),
+    saved_recipes: state.saved_recipes.map((r: Any) => recipe({
+      ...r, allergy_hits: L.checkRecipe(r, profile), avoid_hits: avoidRecipeHits(r, avoidRules),
+    })),
     log: state.log.slice(0, 10),
   };
 }
@@ -140,6 +147,7 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       if (p.budget_month !== undefined) s.budget_month = Math.max(Math.round(Number(p.budget_month)) || 0, 0);
       if (p.shop_prefs !== undefined) s.shop_prefs = text(p.shop_prefs);
       if (p.traces_ok !== undefined) s.traces_ok = !!p.traces_ok;
+      if (p.oevrige_regler !== undefined) s.oevrige_regler = text(p.oevrige_regler, 1000);
       if (p.bilka_url !== undefined) {
         const url = text(p.bilka_url, 300);
         if (!/^https:\/\/.+\{q\}/.test(url)) throw new ApiError("Søge-linket skal starte med https:// og indeholde {q}.");
@@ -147,6 +155,16 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       }
       return { save: true };
     }
+
+    case "avoid_add":
+      try {
+        L.upsertAvoid(state, { name: p.name, aliases: p.aliases });
+      } catch (err) {
+        throw new ApiError((err as Error).message);
+      }
+      return { save: true };
+    case "avoid_remove":
+      return { save: L.removeAvoid(state, p.name) };
 
     // --------------------------------------------------------------- lager
     case "parse_text": {
@@ -237,6 +255,7 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
         count: clamp(p.count, 1, 7, 3), persons: clamp(p.persons, 1, 20, state.settings.persons),
         max_time: clamp(p.max_time, 10, 180, 20), max_missing: Math.min(Math.max(Math.round(Number(p.max_missing)) || 0, 0), 6),
         meal: text(p.meal, 30) || "Aftensmad", wishes: text(p.wishes),
+        avoid: state.settings.undgaa, rules_text: state.settings.oevrige_regler,
         traces: state.settings.traces_ok ? "Varer med 'kan indeholde spor af' er i orden."
           : "Undgå også varer, der typisk er mærket 'kan indeholde spor af' allergenerne.",
       };
