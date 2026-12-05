@@ -44,6 +44,9 @@ Koden selv gemmes ingen steder – kun dens SHA-256. Den kan ikke genskabes, hvi
 `settings.undgaa` er en liste af `{ name, aliases }`, og `settings.oevrige_regler` er fritekst. Matchingen
 (`avoidHits` i `logic.ts`) ser bort fra store/små bogstaver og skriver E-numre om, så "E 250", "E-250" og "e250"
 er det samme. E-numre og ord under fire bogstaver skal stå alene; længere ord rammer også inde i sammensatte ord.
+Benægtelser giver ingen advarsel: træf efter "uden", "fri for", "ingen" eller "ikke tilsat" (evt. med op til to ord
+imellem, men ikke "med"), og ord der ender på "-fri" ("nitritfri", "E250-fri"). Hvert træf vurderes for sig, så
+"uden E250, men med nitritsalt" stadig giver advarsel.
 Træf vises som `undgaa_advarsel` hos Claude og `avoid`/`avoid_hits` i webappen – adskilt fra allergiadvarslerne.
 
 ### Claude-connectoren
