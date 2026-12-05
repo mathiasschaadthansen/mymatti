@@ -74,16 +74,41 @@ export function normalizeForAvoid(text: string): string {
 
 const E_NUMBER = /^e\d{3,4}[a-z]?$/;
 
-function termMatches(term: string, text: string): boolean {
+const WORD = "[\\p{L}\\p{N}]";
+const NEGATION_BEFORE = new RegExp(
+  // "uden", "fri for", "ingen" eller "ikke tilsat", evt. efterfulgt af op til to ord (ikke "med"), lige før træffet.
+  `(?<!${WORD})(?:uden|fri\\s+for|ingen|ikke\\s+tilsat)\\s+(?:(?!med\\s)${WORD}[\\p{L}\\p{N}\\-]*\\s+){0,2}$`, "u");
+// "nitritfri", "nitrit-fri", "E250-frie" osv.
+const NEGATION_AFTER = new RegExp(`^[\\s\\-]?fri(?:t|e)?(?!${WORD})`, "u");
+
+/** Startpositionerne for alle træf af termen i (normaliseret) tekst. */
+function termPositions(term: string, text: string): [number, number][] {
   const t = normalizeForAvoid(term);
-  if (!t) return false;
+  if (!t) return [];
+  const out: [number, number][] = [];
   // E-numre og korte ord skal stå alene, så "E250" ikke rammer "E2500", og "is" ikke rammer "ris".
   if (E_NUMBER.test(t) || t.length < 4) {
     const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "u").test(text);
+    for (const m of text.matchAll(new RegExp(`(?<!${WORD})${esc}(?!${WORD})`, "gu"))) out.push([m.index!, m.index! + t.length]);
+    return out;
   }
   // Længere ord må gerne stå inde i sammensatte ord, fx "nitrit" i "natriumnitrit".
-  return text.includes(t);
+  for (let i = text.indexOf(t); i >= 0; i = text.indexOf(t, i + 1)) out.push([i, i + t.length]);
+  return out;
+}
+
+/** Er træffet en benægtelse, fx "uden E250", "ikke tilsat nitrit" eller "nitritfri"? */
+function negated(text: string, start: number, end: number): boolean {
+  if (NEGATION_AFTER.test(text.slice(end))) return true;
+  // Gå tilbage til ordets start, så "uden natriumnitrit" også dækker aliaset "nitrit".
+  let wordStart = start;
+  while (wordStart > 0 && /[\p{L}\p{N}\-]/u.test(text[wordStart - 1])) wordStart--;
+  return NEGATION_BEFORE.test(text.slice(0, wordStart));
+}
+
+/** Rammer termen teksten mindst ét sted, der ikke er benægtet? */
+function termMatches(term: string, text: string): boolean {
+  return termPositions(term, text).some(([s, e]) => !negated(text, s, e));
 }
 
 /** Navnene på de undgå-poster, som teksten rammer (via navn eller alias). */

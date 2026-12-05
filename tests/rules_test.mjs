@@ -19,6 +19,23 @@ for (const text of ["E2500", "E25", "E252", "Kaliumnitrat (E252)", "Basmatiris",
   assert.deepEqual(avoidHits(text, rules), [], `«${text}» burde ikke ramme`);
 }
 assert.equal(normalizeForAvoid("E 250 og e-251"), "e250 og e251");
+
+// ---- benægtelser: "uden", "fri for", "ingen", "ikke tilsat" foran, eller "-fri" bagefter, giver ingen advarsel
+for (const text of [
+  "Baconterninger (øko, uden E250)", "nitritfri bacon", "Nitrit-fri pølser", "E250-fri", "E 250 fri", "Nitritfrie pølser",
+  "Bacon uden tilsat nitrit", "Ikke tilsat natriumnitrit", "IKKE TILSAT E250", "Fri for nitrit", "Ingen E 250", "uden kaliumnitrit",
+]) {
+  assert.deepEqual(avoidHits(text, rules), [], `«${text}» er en benægtelse og burde ikke give advarsel`);
+}
+// ... men et ikke-benægtet træf i samme tekst giver stadig advarsel
+for (const text of [
+  "bacon med nitrit", "Bacon med nitrit", "Bacon med E250", "uden løg, med nitrit", "Uden E250, men med nitritsalt",
+  "Uden skind med nitrit", "Spegepølse med natriumnitrit", "Uden røg – tilsat nitrit",
+]) {
+  assert.deepEqual(avoidHits(text, rules), ["E250"], `«${text}» burde stadig give advarsel`);
+}
+// "fri" midt i et ord er ikke en benægtelse.
+assert.deepEqual(avoidHits("Palmefrikadeller", normalizeAvoidList([{ name: "Palme", aliases: [] }])), ["Palme"]);
 // Et alias skrevet som "E 250" matcher også.
 assert.deepEqual(avoidHits("e250", normalizeAvoidList([{ name: "Nitrit", aliases: ["E 250"] }])), ["Nitrit"]);
 // Korte ord skal stå alene: "is" må ikke ramme "ris".
@@ -68,13 +85,15 @@ assert.deepEqual(after.advarsler, before.advarsler);
 assert.equal(after.ok, before.ok);
 assert.deepEqual(after.undgaa_advarsel, [{ tekst: "Spegepølse med nitrit", rammer: ["E250"] }]);
 // En tekst, der kun rammer undgå-listen, giver ingen allergiadvarsel og ok=true.
+const negatedCheck = (await call("check_allergens", { texts: ["nitritfri bacon", "Baconterninger (øko, uden E250)", "bacon med nitrit"] })).out;
+assert.deepEqual(negatedCheck.undgaa_advarsel, [{ tekst: "bacon med nitrit", rammer: ["E250"] }]);
 const onlyAvoid = (await call("check_allergens", { texts: ["Natriumnitrit", "E 250"] })).out;
 assert.deepEqual([onlyAvoid.advarsler, onlyAvoid.ok, onlyAvoid.undgaa_advarsel.length], [[], true, 2]);
 for (const t of ALLERGY_TEXTS) assert.deepEqual(checkText(t, familyProfile(db)), checkText(t, familyProfile({ ...db, settings: { undgaa: [] } })));
 
 r = await call("add_to_inventory", { items: [{ name: "Spegepølse (E250)", qty: 1, unit: "pk" }, { name: "Ris", qty: 1, unit: "kg" }] });
 assert.deepEqual(r.out.undgaa_advarsel, [{ vare: "Spegepølse (E250)", rammer: ["E250"] }]);
-r = await call("add_to_shopping_list", { items: [{ name: "Bacon med nitritsalt" }, { name: "Gulerødder" }] });
+r = await call("add_to_shopping_list", { items: [{ name: "Bacon med nitritsalt" }, { name: "Gulerødder" }, { name: "Nitritfri bacon" }, { name: "Baconterninger (øko, uden E250)" }] });
 assert.deepEqual(r.out.undgaa_advarsel, [{ vare: "Bacon med nitritsalt", rammer: ["E250"] }]);
 assert.deepEqual(r.out.allergi_advarsler, []);
 const hh = (await call("get_household", {})).out;
