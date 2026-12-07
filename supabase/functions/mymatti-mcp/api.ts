@@ -146,8 +146,11 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       const m = p.member ?? {};
       const name = text(m.name, 40);
       if (!name) throw new ApiError("Skriv et navn.");
+      const rawYear = String(m.birth_year ?? "").trim();
+      const birth_year = L.birthYear(rawYear);
+      if (rawYear && birth_year === null) throw new ApiError("Skriv fødselsåret med fire cifre, fx 2018.");
       const data = {
-        name,
+        name, birth_year,
         allergies: (Array.isArray(m.allergies) ? m.allergies : []).filter((a: Any) => a in ALLERGENS),
         other_allergies: text(m.other_allergies), dislikes: text(m.dislikes), tolerates: text(m.tolerates),
       };

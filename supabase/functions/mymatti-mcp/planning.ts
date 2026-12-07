@@ -150,6 +150,8 @@ export function lunchPlan(state: State, avoid: L.AvoidRule[]): Any {
   const ids: string[] = state.settings.madpakke_for ?? [];
   const members = state.family.filter((m: Any) => ids.includes(m.id));
   const profile: Profile = L.familyProfile(state, members.length ? members.map((m: Any) => m.name) : null);
+  // Hele nødder og mandler er en fejlsynkningsfare for børn under 5 år.
+  const young = members.some((m: Any) => (L.ageOf(m) ?? 99) < 5);
   const usable = state.inventory
     .filter((i: Any) => i.qty > 0 && (L.daysLeft(i) ?? 1) >= 0)
     .filter((i: Any) => !L.checkText(i.name, profile).length && !L.avoidHits(i.name, avoid).length)
@@ -163,6 +165,7 @@ export function lunchPlan(state: State, avoid: L.AvoidRule[]): Any {
       const n = i.name.toLowerCase();
       if (groupOf(n) !== key) return false;
       if (NOT_LUNCH.test(n)) return false;
+      if (young && /nødder|mandler|(?:^|\s)nød(?:\s|$)/.test(n)) return false;
       // Frosset brød er fint i en madpakke; frossen frugt og råt kød fra fryseren er ikke.
       return key === "brod" || i.location !== "Fryser";
     });
@@ -178,8 +181,11 @@ export function lunchPlan(state: State, avoid: L.AvoidRule[]): Any {
       return { group: g.label, name: names.join(" + ") };
     }),
   }));
+  const notes = [];
+  if (young) notes.push("Til børn under 5 år: hele nødder er sorteret fra, og vindruer og cherrytomater skal skæres i mindre stykker.");
   return {
-    for: members.map((m: Any) => ({ id: m.id, name: m.name })),
+    for: members.map((m: Any) => ({ id: m.id, name: m.name, age: L.ageOf(m) })),
+    notes,
     checked_for: profile.names,
     groups: groups.map((g) => ({ key: g.key, label: g.label, count: g.options.length, options: g.options.slice(0, 12) })),
     days,

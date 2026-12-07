@@ -22,6 +22,28 @@ await run("family_save", { member: { name: "Emma", allergies: ["maelk", "findes-
 assert.deepEqual(state.family[0].allergies, ["maelk"]);
 await run("family_save", { member: { id: state.family[0].id, name: "Emma", allergies: ["maelk", "aeg"], other_allergies: "oksekød" } });
 assert.equal(state.family.length, 1);
+// Alder: fødselsår gemmes, ugyldige afvises, og alderen kommer med i AI-prompten.
+const year = Number(new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Copenhagen" }).format(new Date()).slice(0, 4));
+await fails("family_save", { member: { id: state.family[0].id, name: "Emma", birth_year: "18" } }, "fire cifre");
+await fails("family_save", { member: { id: state.family[0].id, name: "Emma", birth_year: String(year + 1) } }, "fire cifre");
+await run("family_save", { member: { id: state.family[0].id, name: "Emma", allergies: ["maelk", "aeg"], other_allergies: "oksekød", birth_year: String(year - 3) } });
+assert.equal(state.family[0].birth_year, year - 3);
+{
+  const { buildRecipePrompt: brp } = await import("../supabase/functions/mymatti-mcp/ai.ts");
+  const prompt = brp([], familyProfile(state), { count: 1, meal: "Madpakke", persons: 1, max_time: 20, max_missing: 0, traces: "" });
+  assert.ok(prompt.includes("Emma (3 år)") && prompt.includes("under 5 år"), "alder og børneråd i prompten");
+  const { lunchPlan } = await import("../supabase/functions/mymatti-mcp/planning.ts");
+  const s4 = normalizeState({ family: [{ id: "k", name: "Lille", allergies: [], birth_year: year - 2 }], settings: { madpakke_for: ["k"] },
+    inventory: [{ id: "n", name: "Hasselnødder", qty: 1, unit: "pose", location: "Kolonial" }, { id: "r", name: "Rosiner", qty: 1, unit: "pk", location: "Kolonial" }] });
+  const lp = lunchPlan(s4, []);
+  assert.deepEqual(lp.for[0].age, 2);
+  assert.deepEqual(lp.groups.find((g) => g.key === "snack").options.map((o) => o.name), ["Rosiner"]);
+  assert.equal(lp.notes.length, 1);
+  s4.family[0].birth_year = year - 8;
+  assert.deepEqual([lunchPlan(s4, []).groups.find((g) => g.key === "snack").count, lunchPlan(s4, []).notes.length], [2, 0]);
+}
+await run("family_save", { member: { id: state.family[0].id, name: "Emma", allergies: ["maelk", "aeg"], other_allergies: "oksekød" } });
+assert.equal(state.family[0].birth_year, null, "tomt fødselsår fjerner alderen");
 
 await fails("settings_save", { bilka_url: "javascript:alert(1)//{q}" }, "https://");
 await run("settings_save", { persons: 99, budget_month: 6000, traces_ok: false });

@@ -206,7 +206,7 @@ assert.deepEqual(P.lunchDays("2026-12-18"), ["2026-12-18"]);
   });
   let lp = P.lunchPlan(state, state.settings.undgaa);
   const opts = (key) => lp.groups.find((g) => g.key === key).options.map((o) => o.name);
-  assert.deepEqual(lp.for, [{ id: "e", name: "Emma" }]);
+  assert.deepEqual(lp.for, [{ id: "e", name: "Emma", age: null }]);
   assert.deepEqual(lp.checked_for, ["Emma"]);
   assert.deepEqual(opts("brod").sort(), ["Boller", "Rugbrød"]);
   assert.deepEqual(opts("paalaeg"), ["Leverpostej"], "ingen ost til Emma (mælk) og ingen spegepølse (E250 på undgå-listen)");

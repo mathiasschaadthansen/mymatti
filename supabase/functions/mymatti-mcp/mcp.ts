@@ -13,6 +13,7 @@ const INSTRUCTIONS = `Mymatti er en dansk families madlager, allergier og indkø
   Tjekket er ordbaseret og kan overse noget: brug også din egen viden om skjulte allergener, og bed brugeren læse varedeklarationen.
 - Undgå varer på undgå-listen, og bed brugeren tjekke varedeklarationen. Undgå-listen er husstandens egne regler, ikke allergier:
   "undgaa_advarsel" er en advarsel, ikke en afvisning. "oevrige_regler" er husstandens øvrige regler i fritekst.
+- Tag hensyn til familiemedlemmernes alder (fx madpakker og portioner til børn). "alder" er null, hvis den ikke er oplyst.
 - Brug lagerets varer først, især dem der udløber snart. Opdatér lageret med update_inventory, når brugeren har lavet en ret.
 - Gemte opskrifter kan være favoritter. Foreslå gerne favoritterne, når brugeren mangler idéer, og markér med set_recipe_favorite, når brugeren beder om det.
 - Ugeplanen viser, hvad familien skal have de næste 7 dage. Sæt retter på med plan_meal, når brugeren beder om det.
@@ -224,6 +225,7 @@ function household(state: State): Any {
     i_dag: L.today(),
     familie: state.family.map((m: Any) => ({
       navn: m.name,
+      alder: L.ageOf(m),
       allergier: (m.allergies ?? []).map(L.allergenLabel),
       andre_allergier: m.other_allergies || null,
       kan_ikke_lide: m.dislikes || null,

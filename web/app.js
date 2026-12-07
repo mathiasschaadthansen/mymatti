@@ -274,10 +274,11 @@ function viewUgeplan(v) {
 function viewMadpakker(v) {
   const L = v.lunch, chosen = new Set(L.for.map((m) => m.id));
   let html = `<form class="card" data-form="lunch-for"><h3>Hvem skal have madpakke?</h3>
-    ${v.family.length ? `<div class="chips">${v.family.map((m) => `<label class="check chip-check"><input type="checkbox" name="member" value="${m.id}"${chosen.has(m.id) ? " checked" : ""}>${esc(m.name)}</label>`).join("")}</div>
+    ${v.family.length ? `<div class="chips">${v.family.map((m) => `<label class="check chip-check"><input type="checkbox" name="member" value="${m.id}"${chosen.has(m.id) ? " checked" : ""}>${esc(m.name)}${ageOf(m, v.today) !== null ? ` (${ageText(ageOf(m, v.today))})` : ""}</label>`).join("")}</div>
     <button>Gem</button>` : `<p class="muted">Opret familien under Familie først.</p>`}</form>`;
   if (!L.for.length) return html + `<p class="muted">Vælg hvem der skal have madpakke, så forslagene passer til deres allergier.</p>`;
   html += `<p class="muted">Forslag ud fra lageret – tjekket for allergier hos ${esc(L.checked_for.join(", "))} og jeres undgå-liste. Varer, der udløber først, bruges først.</p>`;
+  for (const note of L.notes ?? []) html += `<p class="card warn">${esc(note)}</p>`;
   for (const day of L.days) {
     html += `<div class="card tight"><b>${dayLabel(day.date, v.today)}</b><ul class="plain lunch">${day.items.map((it) => `<li><span class="muted">${esc(it.group)}:</span> ${it.name ? esc(it.name) : `<span class="alert-text">mangler</span>`}</li>`).join("")}</ul></div>`;
   }
@@ -361,11 +362,19 @@ const HIDDEN = {
   bloeddyr: "muslinger, blæksprutte, østerssauce",
 };
 
+/** Alder ud fra fødselsåret (den alder, personen fylder i år). */
+function ageOf(m, today) {
+  const y = Number(m.birth_year);
+  return y ? Number(String(today).slice(0, 4)) - y : null;
+}
+const ageText = (age) => (age === null || age === undefined ? "" : `${age < 1 ? "under 1" : age} år`);
+
 function allergyCardText(v, ids) {
   const label = (k) => v.allergen_options.find((o) => o.key === k)?.label ?? k;
   const lines = [];
   for (const m of v.family.filter((x) => ids.includes(x.id))) {
-    lines.push(`ALLERGIKORT – ${m.name}`);
+    const age = ageText(ageOf(m, v.today));
+    lines.push(`ALLERGIKORT – ${m.name}${age ? ` (${age})` : ""}`);
     const all = [...m.allergies.map(label), ...(m.other_allergies ? [m.other_allergies] : [])];
     lines.push(all.length ? `Må IKKE få: ${all.join(", ")}` : "Ingen kendte fødevareallergier.");
     if (m.tolerates) lines.push(`Tåler alligevel: ${m.tolerates}`);
@@ -421,7 +430,8 @@ function viewFamilie(v) {
   const theme = document.documentElement.dataset.theme;
   let html = `<h1>Familie</h1>` + v.family.map((m) => {
     const labels = [...m.allergies.map((k) => v.allergen_options.find((o) => o.key === k)?.label.split(" (")[0]), m.other_allergies].filter(Boolean);
-    return `<div class="card"><div class="item-head"><b>${esc(m.name)}</b><button data-act="member-edit" data-id="${m.id}">Ret</button></div>
+    const age = ageText(ageOf(m, v.today));
+    return `<div class="card"><div class="item-head"><b>${esc(m.name)}${age ? ` <span class="muted">· ${age}</span>` : ""}</b><button data-act="member-edit" data-id="${m.id}">Ret</button></div>
       <p class="muted">${labels.length ? esc(labels.join(", ")) : "Ingen allergier"}${m.tolerates ? ` · tåler alligevel: ${esc(m.tolerates)}` : ""}${m.dislikes ? ` · kan ikke lide: ${esc(m.dislikes)}` : ""}</p></div>`;
   }).join("");
   html += `<div class="row"><button class="primary grow" data-act="member-edit">Tilføj familiemedlem</button>${v.family.length ? `<button class="grow" data-act="allergy-card">🪪 Allergikort</button>` : ""}</div><p class="muted">${DISCLAIMER}</p>
@@ -538,6 +548,8 @@ async function pushOff() {
 function sheetMember(m) {
   openSheet(`<form class="stack" data-form="member" data-id="${m.id ?? ""}"><h2>${m.id ? "Ret familiemedlem" : "Nyt familiemedlem"}</h2>
     <label>Navn<input name="name" value="${esc(m.name ?? "")}" required maxlength="40"></label>
+    <label>Fødselsår (valgfrit)<input name="birth_year" value="${esc(m.birth_year ?? "")}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Fx 2018" aria-describedby="birth-hint"></label>
+    <p id="birth-hint" class="muted">Alderen bruges til at tilpasse forslag, fx madpakker og portioner til børn.</p>
     <fieldset class="stack"><legend class="muted">Allergier og intolerancer</legend>${S.view.allergen_options.map((o) => `<label class="check"><input type="checkbox" name="allergy" value="${o.key}"${(m.allergies ?? []).includes(o.key) ? " checked" : ""}>${esc(o.label)}</label>`).join("")}</fieldset>
     <label>Andre allergier (adskil med komma)<input name="other_allergies" value="${esc(m.other_allergies ?? "")}" maxlength="200" placeholder="Fx oksekød, græskar, kiwi"></label>
     <label>Tåler alligevel (undtagelser, adskil med komma)<input name="tolerates" value="${esc(m.tolerates ?? "")}" maxlength="200" placeholder="Fx mandler"></label>
@@ -620,7 +632,7 @@ const FORMS = {
     if (ok) closeSheet();
   },
   member: async (f, form) => {
-    const member = { id: form.dataset.id || undefined, name: f.get("name"), allergies: f.getAll("allergy"), other_allergies: f.get("other_allergies"), dislikes: f.get("dislikes"), tolerates: f.get("tolerates") };
+    const member = { id: form.dataset.id || undefined, name: f.get("name"), birth_year: f.get("birth_year"), allergies: f.getAll("allergy"), other_allergies: f.get("other_allergies"), dislikes: f.get("dislikes"), tolerates: f.get("tolerates") };
     if (await api("family_save", { member })) closeSheet();
   },
   settings: async (f) => { if (await api("settings_save", { persons: f.get("persons"), budget_month: f.get("budget_month"), shop_prefs: f.get("shop_prefs"), traces_ok: f.get("traces_ok") === "on", oevrige_regler: f.get("oevrige_regler") })) toast("Indstillinger gemt"); },

@@ -326,6 +326,8 @@ function searchTerms(term: string): string[] {
 
 export type Profile = {
   allergens: Record<string, string[]>; other: Record<string, string[]>; dislikes: string[]; names: string[];
+  /** Alder pr. person (kun dem, hvor fødselsåret kendes). */
+  ages: Record<string, number>;
   /** Undtagelser pr. person, fx { A: ["mandler"] } for nøddeallergi, der tåler mandler. */
   tolerates: Record<string, string[]>;
 };
@@ -354,11 +356,32 @@ function tolerated(name: string, key: string, text: string, profile: Profile): b
   return !allergensIn(low).includes(key);
 }
 
+/** Gyldigt fødselsår (fire cifre, ikke i fremtiden) eller null. */
+export function birthYear(v: unknown): number | null {
+  const y = Number(String(v ?? "").trim());
+  const now = Number(today().slice(0, 4));
+  return Number.isInteger(y) && y >= now - 120 && y <= now ? y : null;
+}
+
+/** Alder ud fra fødselsåret – den alder, personen fylder i år (kan være ét år for meget før fødselsdagen). */
+export function ageOf(m: Any): number | null {
+  const y = birthYear(m?.birth_year);
+  return y === null ? null : Number(today().slice(0, 4)) - y;
+}
+
+/** "Emma (7 år)" eller bare "Emma", hvis alderen ikke kendes. */
+export function nameWithAge(name: string, profile: Profile): string {
+  const age = profile.ages[name];
+  return age === undefined ? name : `${name} (${age < 1 ? "under 1" : age} år)`;
+}
+
 export function familyProfile(state: State, eaters?: string[] | null): Profile {
   const wanted = eaters && eaters.length ? eaters.map((e) => e.toLowerCase()) : null;
   const members = state.family.filter((m: Any) => !wanted || wanted.includes(String(m.name).toLowerCase()) || wanted.includes(m.id));
-  const profile: Profile = { allergens: {}, other: {}, dislikes: [], names: members.map((m: Any) => m.name), tolerates: {} };
+  const profile: Profile = { allergens: {}, other: {}, dislikes: [], names: members.map((m: Any) => m.name), tolerates: {}, ages: {} };
   for (const m of members) {
+    const age = ageOf(m);
+    if (age !== null) profile.ages[m.name] = age;
     for (const key of m.allergies ?? []) if (key in ALLERGENS) (profile.allergens[key] ??= []).push(m.name);
     for (const part of String(m.other_allergies ?? "").split(/[,;\n]+/)) {
       const term = part.trim().toLowerCase();

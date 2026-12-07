@@ -113,8 +113,14 @@ export function buildRecipePrompt(inventory: Any[], profile: Profile, opts: Any)
     ...Object.entries(profile.other).map(([term, who]) => `- ${term} (gælder: ${who.join(", ")})`),
     ...Object.entries(profile.tolerates).map(([who, terms]) => `- UNDTAGELSE: ${who} tåler alligevel ${terms.join(", ")}`),
   ];
+  const eaters = profile.names.map((n) => L.nameWithAge(n, profile));
+  const young = Object.values(profile.ages).some((a) => a < 5);
   return `Du er en dansk hverdagskok, der hjælper en familie med at bruge det, de allerede har,
 så mindst muligt går til spilde.
+
+HVEM SKAL SPISE: ${eaters.join(", ") || "familien"}
+Tilpas retter, portioner og krydring til alderen – fx mild smag og børnevenlige retter, når der er børn.${young ? `
+Der er børn under 5 år: ingen hele nødder, og skær vindruer, cherrytomater og lignende i mindre stykker (fare for fejlsynkning).` : ""}
 
 LAGERBEHOLDNING (id | vare | mængde | placering | holdbarhed):
 ${lines.join("\n") || "- (tom)"}

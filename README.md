@@ -18,6 +18,8 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
 - **Claude** – samme data kan bruges fra Claude som brugerdefineret connector (MCP).
 - **Ugeplan** – 7 dage frem med aftensmad (og evt. frokost/morgenmad). Gemte opskrifter kobles til lageret, som det er nu,
   så man ser hvad der mangler, og ét tryk lægger det på indkøbslisten. Claude kan planlægge med `plan_meal`.
+- **Alder** – fødselsår (valgfrit) på familiemedlemmer. Alderen sendes med til Gemini og Claude, så retter og
+  madpakker passer til, hvem der spiser. Til børn under 5 år sorteres hele nødder fra madpakkerne.
 - **Madpakker** – forslag til hverdagene ud fra lageret (brød, pålæg, frugt & grønt, snack) uden AI, allergitjekket
   for dem, der får madpakke.
 - **Priser** – priser gemmes, når en ordre afsluttes (eller af Claude med `set_prices`), og bruges til at vise
