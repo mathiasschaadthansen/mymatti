@@ -1,6 +1,7 @@
 // MCP-server (JSON-RPC over HTTP, uden session) med værktøjer til husstandens lager, allergier og indkøb.
 import * as L from "./logic.ts";
 import type { Any, State } from "./logic.ts";
+import * as P from "./planning.ts";
 
 export type Store = { load: () => Promise<State>; save: (state: State) => Promise<void> };
 
@@ -14,6 +15,8 @@ const INSTRUCTIONS = `Mymatti er en dansk families madlager, allergier og indkø
   "undgaa_advarsel" er en advarsel, ikke en afvisning. "oevrige_regler" er husstandens øvrige regler i fritekst.
 - Brug lagerets varer først, især dem der udløber snart. Opdatér lageret med update_inventory, når brugeren har lavet en ret.
 - Gemte opskrifter kan være favoritter. Foreslå gerne favoritterne, når brugeren mangler idéer, og markér med set_recipe_favorite, når brugeren beder om det.
+- Ugeplanen viser, hvad familien skal have de næste 7 dage. Sæt retter på med plan_meal, når brugeren beder om det.
+- Når du ser priser (fx hos Bilka ToGo), så gem dem med set_prices, så appen kan regne opskrifternes pris ud.
 - Du må aldrig bestille eller betale. Indkøb lægges på listen eller i kurven; brugeren gennemfører selv hos Bilka ToGo.`;
 
 const str = { type: "string" }, numT = { type: "number" }, bool = { type: "boolean" };
@@ -152,6 +155,42 @@ const TOOLS: Any[] = [
     },
   },
   {
+    name: "plan_meal",
+    description: "Sæt en ret på ugeplanen for en dato, eller fjern den. Er titlen en gemt opskrift, kobles den til opskriften; ellers gemmes titlen som fritekst (fx 'Pizza').",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { ...str, description: "Dato ÅÅÅÅ-MM-DD" },
+        title: { ...str, description: "Rettens navn – helst titlen på en gemt opskrift" },
+        meal: { type: "string", enum: P.MEALS, description: "Standard: Aftensmad" },
+        remove: { ...bool, description: "true fjerner måltidet fra planen" },
+      },
+      required: ["date"],
+    },
+  },
+  {
+    name: "set_prices",
+    description: "Gem hvad varer koster, fx fra Bilka ToGo eller en kvittering. Bruges til at vise opskrifternes pris og et skøn over indkøbslisten.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { ...str, description: "Varenavn som på lageret, fx 'Havremælk'" },
+              price_kr: numT,
+              amount: { ...str, description: "Pakkens størrelse, fx '1 l' eller '500 g'" },
+            },
+            required: ["name", "price_kr"],
+          },
+        },
+      },
+      required: ["items"],
+    },
+  },
+  {
     name: "update_rules",
     description: "Ret husstandens regler: tilføj eller ret poster på undgå-listen (ingredienser og tilsætningsstoffer, husstanden vil undgå, fx E250 – ikke allergier), fjern poster, eller sæt de øvrige regler i fritekst.",
     inputSchema: {
@@ -212,6 +251,13 @@ function household(state: State): Any {
     })),
     budget: budget ? { maaned_kr: budget, brugt_kr: L.monthSpent(state) } : null,
     gemte_opskrifter: state.saved_recipes.map((r: Any) => r.title),
+    kan_laves_nu: state.saved_recipes
+      .filter((r: Any) => r.ingredients?.length && P.relinkRecipe(r, state.inventory).ingredients.every((i: Any) => i.in_stock))
+      .map((r: Any) => r.title),
+    ugeplan: P.weekDays().map((date) => ({
+      dato: date,
+      maaltider: state.plan.filter((x: Any) => x.date === date).map((x: Any) => ({ maaltid: x.meal, ret: x.title })),
+    })),
     favoritter: state.saved_recipes.filter((r: Any) => r.favorite).map((r: Any) => r.title),
   };
 }
@@ -381,6 +427,31 @@ export function callTool(state: State, name: string, args: Any): Result {
       }
       r.favorite = args.favorit !== false;
       return { save: true, out: { opskrift: r.title, favorit: r.favorite, favoritter: state.saved_recipes.filter((x: Any) => x.favorite).map((x: Any) => x.title) } };
+    }
+    case "plan_meal": {
+      const date = String(args.date ?? "");
+      const meal = P.MEALS.includes(args.meal) ? args.meal : "Aftensmad";
+      if (args.remove) {
+        const before = state.plan.length;
+        state.plan = state.plan.filter((x: Any) => !(x.date === date && x.meal === meal));
+        return { save: state.plan.length < before, out: { fjernet: state.plan.length < before, dato: date, maaltid: meal } };
+      }
+      const title = String(args.title ?? "").trim().toLowerCase();
+      const recipe = state.saved_recipes.find((r: Any) => r.title.toLowerCase() === title);
+      try {
+        const entry = P.planSet(state, { date, meal, recipe_id: recipe?.id, title: args.title });
+        const missing = recipe ? P.relinkRecipe(recipe, state.inventory).ingredients.filter((i: Any) => !i.in_stock).map((i: Any) => i.name) : null;
+        return { save: true, out: { planlagt: entry.title, dato: entry.date, maaltid: entry.meal, gemt_opskrift: !!recipe, mangler: missing } };
+      } catch (err) {
+        return { error: true, out: (err as Error).message };
+      }
+    }
+    case "set_prices": {
+      const saved: string[] = [], skipped: string[] = [];
+      for (const it of list(args.items)) {
+        (P.setPrice(state, it.name, it.price_kr, it.amount) ? saved : skipped).push(String(it.name ?? "?"));
+      }
+      return { save: saved.length > 0, out: { gemt: saved, sprunget_over: skipped } };
     }
     case "update_rules": {
       const added: string[] = [], removed: string[] = [], missing: string[] = [];

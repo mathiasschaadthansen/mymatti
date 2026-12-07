@@ -117,3 +117,15 @@ details > summary { list-style: none; justify-content: space-between; gap: 8px; 
 details > summary::-webkit-details-marker { display: none; }
 details > summary::after { content: "▾"; color: var(--muted); flex: none; }
 details[open] > summary::after { content: "▴"; }
+
+/* Ugeplan, madpakker, indkøbssøgning, allergikort og deling */
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.search input { width: 100%; }
+button.left { justify-content: flex-start; text-align: left; flex-wrap: wrap; height: auto; padding: 10px 14px; }
+ul.lunch li { padding: 2px 0; }
+.chip-check { background: var(--soft); border-radius: 19px; padding: 0 14px; min-height: 38px; }
+.qr-wrap { display: flex; justify-content: center; background: #fff; border-radius: 12px; padding: 8px; }
+.qr { width: 240px; height: 240px; image-rendering: pixelated; }
+.card-text { font-family: inherit; font-size: 0.95rem; line-height: 1.45; }
+.row.even { flex-wrap: wrap; }

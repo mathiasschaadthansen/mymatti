@@ -4,8 +4,15 @@ import type { Any, State } from "./logic.ts";
 import { ALLERGENS } from "./allergens.ts";
 import { AIError, avoidRecipeHits, finalizeRecipe, generateRecipes, parseItemsImage, parseItemsText } from "./ai.ts";
 import { fetchRecalls, PAGE, relevant } from "./recalls.ts";
+import * as P from "./planning.ts";
 
-export type Deps = { geminiKey: string; geminiModel: string };
+export type Deps = {
+  geminiKey: string; geminiModel: string;
+  /** Offentlig VAPID-nøgle til push-notifikationer (tom = push er ikke sat op). */
+  vapidPublic?: string;
+  /** Send en testnotifikation til én enhed. */
+  sendPush?: (sub: Any, message: Any) => Promise<boolean>;
+};
 export class ApiError extends Error {}
 
 const text = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
@@ -50,11 +57,13 @@ function guessPlace(name: string): { category: string; location: string } {
 
 export function view(state: State, deps: Deps): Any {
   const profile = L.familyProfile(state);
-  const stock = new Set(state.inventory.map((i: Any) => i.id));
-  const recipe = (r: Any) => ({
-    ...r,
-    ingredients: (r.ingredients ?? []).map((i: Any) => ({ ...i, in_stock: stock.has(i.inventory_id) })),
-  });
+  // Opskrifterne kobles til lageret, som det er nu – også gemte opskrifter fra længe siden.
+  const recipe = (r: Any) => {
+    const linked = P.relinkRecipe(r, state.inventory);
+    return { ...linked, cost: P.recipeCost(linked, state.prices) };
+  };
+  const days = P.weekDays();
+  const saved = new Map(state.saved_recipes.map((r: Any) => [r.id, r]));
   const budget = Number(state.settings.budget_month) || 0;
   const avoidRules: L.AvoidRule[] = state.settings.undgaa;
   const template = String(state.settings.bilka_url || "").includes("{q}") ? state.settings.bilka_url : "https://www.bilkatogo.dk/s/?query={q}";
@@ -79,7 +88,20 @@ export function view(state: State, deps: Deps): Any {
     shopping: state.shopping.map((e: Any) => ({
       ...e, warnings: L.checkText(e.name, profile), avoid: L.avoidHits(e.name, avoidRules),
       bilka_url: template.replace("{q}", encodeURIComponent(e.name)),
+      price: P.priceFor(e.name, state.prices),
     })),
+    shopping_estimate: P.shoppingEstimate(state),
+    plan: days.map((date) => ({
+      date,
+      meals: state.plan.filter((p: Any) => p.date === date).map((p: Any) => {
+        const r = saved.get(p.recipe_id);
+        const linked = r ? P.relinkRecipe(r, state.inventory) : null;
+        return { ...p, missing: linked ? linked.ingredients.filter((i: Any) => !i.in_stock).length : null };
+      }),
+    })),
+    lunch: P.lunchPlan(state, avoidRules),
+    prices: Object.values(state.prices).sort((a: Any, b: Any) => a.name.localeCompare(b.name, "da")),
+    push: { available: !!deps.vapidPublic, public_key: deps.vapidPublic ?? "", devices: state.push.subs.length },
     budget: { month: budget, spent: L.monthSpent(state) },
     suggestions: state.suggestions.map((r: Any) => recipe({ ...r, avoid_hits: avoidRecipeHits(r, avoidRules) })),
     // Favoritter først; ellers i den rækkefølge, de blev gemt.
@@ -140,6 +162,7 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
     }
     case "family_delete":
       state.family = state.family.filter((m: Any) => m.id !== p.id);
+      state.settings.madpakke_for = state.settings.madpakke_for.filter((id: string) => id !== p.id);
       state.suggestions = [];
       return { save: true };
     case "settings_save": {
@@ -239,6 +262,11 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       return { save: true };
     }
     case "order_complete": {
+      // Priser fra bestillingen gemmes til opskrifternes kostpris og næste indkøbsliste.
+      for (const pr of list(p.prices)) {
+        const entry = state.shopping.find((e: Any) => e.id === pr.id);
+        if (entry) P.setPrice(state, entry.name, pr.price, entry.amount);
+      }
       const names = L.receivePurchased(state);
       if (!names.length) throw new ApiError("Sæt flueben ved de varer, der er købt.");
       L.recordOrder(state, Number(p.amount) || null);
@@ -281,16 +309,15 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       state.saved_recipes = state.saved_recipes.filter((r: Any) => r.id !== p.id);
       return { save: true };
     case "recipe_shop": {
-      const stock = new Set(state.inventory.map((i: Any) => i.id));
       const recipes = p.id ? [findRecipe(p.id)] : state.suggestions.filter((r: Any) => !r.allergy_hits?.length);
-      let count = 0;
+      // Tæl nye linjer: samme vare i flere retter (eller allerede på listen) giver kun én linje.
+      const before = state.shopping.length;
       for (const r of recipes) {
-        for (const ing of r.ingredients ?? []) {
-          if (stock.has(ing.inventory_id)) continue;
-          L.addShopping(state, ing.name, ing.amount ?? "", r.title, ing.category, "recipe");
-          count++;
+        for (const ing of P.relinkRecipe(r, state.inventory).ingredients) {
+          if (!ing.in_stock) L.addShopping(state, ing.name, ing.amount ?? "", r.title, ing.category, "recipe");
         }
       }
+      const count = state.shopping.length - before;
       return { save: count > 0, extra: { added: count } };
     }
     case "recipe_cooked": {
@@ -302,6 +329,70 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       state.log = [{ date: L.today(), title: r.title }, ...state.log].slice(0, 50);
       L.syncStaples(state);
       return { save: true };
+    }
+
+    // ---------------------------------------------------------- ugeplan
+    case "plan_set":
+      try {
+        P.planSet(state, p);
+      } catch (err) {
+        throw new ApiError((err as Error).message);
+      }
+      return { save: true };
+    case "plan_remove": {
+      const before = state.plan.length;
+      state.plan = state.plan.filter((x: Any) => x.id !== p.id);
+      return { save: state.plan.length < before };
+    }
+    case "plan_shop": {
+      const added = P.planShop(state);
+      return { save: added > 0, extra: { added } };
+    }
+
+    // -------------------------------------------------------- madpakker
+    case "lunch_for": {
+      const ids = (Array.isArray(p.members) ? p.members : []).map(String);
+      state.settings.madpakke_for = state.family.filter((m: Any) => ids.includes(m.id)).map((m: Any) => m.id);
+      return { save: true };
+    }
+    case "lunch_shop": {
+      const missing: string[] = P.lunchPlan(state, state.settings.undgaa).missing;
+      for (const label of missing) L.addShopping(state, `${label} til madpakker`, "", "Madpakker", label === "Frugt & grønt" ? "Frugt & grønt" : label === "Brød" ? "Brød & bagværk" : "Andet", "manual");
+      return { save: missing.length > 0, extra: { added: missing.length } };
+    }
+
+    // ------------------------------------------------------------ priser
+    case "price_set": {
+      if (!text(p.name)) throw new ApiError("Skriv varens navn.");
+      if (p.price === "" || p.price === null || p.price === undefined) {
+        delete state.prices[P.normName(p.name)];
+        return { save: true };
+      }
+      if (!P.setPrice(state, text(p.name, 80), p.price, text(p.amount, 40))) throw new ApiError("Skriv en pris i kroner, fx 24,95.");
+      return { save: true };
+    }
+
+    // ------------------------------------------------------------ push
+    case "push_subscribe": {
+      const sub = p.subscription ?? {};
+      const endpoint = text(sub.endpoint, 1000), keys = sub.keys ?? {};
+      if (!/^https:\/\//.test(endpoint) || !text(keys.p256dh) || !text(keys.auth)) throw new ApiError("Telefonen gav ikke en gyldig tilmelding.");
+      state.push.subs = state.push.subs.filter((x: Any) => x.endpoint !== endpoint);
+      state.push.subs.push({ endpoint, keys: { p256dh: text(keys.p256dh, 200), auth: text(keys.auth, 100) }, added: L.today(), device: text(p.device, 60) });
+      state.push.subs = state.push.subs.slice(-10);
+      return { save: true };
+    }
+    case "push_unsubscribe": {
+      const before = state.push.subs.length;
+      state.push.subs = state.push.subs.filter((x: Any) => x.endpoint !== p.endpoint);
+      return { save: state.push.subs.length < before };
+    }
+    case "push_test": {
+      const sub = state.push.subs.find((x: Any) => x.endpoint === p.endpoint);
+      if (!sub || !deps.sendPush) throw new ApiError("Notifikationer er ikke slået til på denne telefon.");
+      const ok = await deps.sendPush(sub, { title: "Mymatti", body: "Notifikationer virker 🎉", tag: "test" });
+      if (!ok) throw new ApiError("Testen kunne ikke sendes. Slå notifikationer fra og til igen.");
+      return {};
     }
 
     // -------------------------------------------------------- tilbagekald
