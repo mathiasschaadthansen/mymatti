@@ -381,13 +381,18 @@ function allergyCardText(v, ids) {
   return lines.join("\n");
 }
 
-function sheetAllergyCard() {
+function sheetAllergyCard(text) {
   const v = S.view, ids = S.allergyCard ?? v.family.filter((m) => m.allergies.length || m.other_allergies).map((m) => m.id);
   S.allergyCard = ids;
-  openSheet(`<div class="stack"><h2>Allergikort</h2><p class="muted">Til bedsteforældre, gæster, skole og institution. Vælg hvem kortet gælder.</p>
+  const saved = v.settings.allergy_card || "";
+  const value = text ?? (saved || allergyCardText(v, ids));
+  openSheet(`<div class="stack"><h2>Allergikort</h2><p class="muted">Til bedsteforældre, gæster, skole og institution. Ret teksten, så den passer – fx med telefonnummer, eller hvor medicinen ligger – og tryk Gem. Så er kortet det samme på alle jeres telefoner.</p>
     <div class="chips">${v.family.map((m) => `<button class="chip" data-act="card-toggle" data-id="${m.id}" aria-pressed="${ids.includes(m.id)}">${esc(m.name)}</button>`).join("")}</div>
-    <pre id="allergycard" class="card-text">${esc(allergyCardText(v, ids))}</pre>
-    <div class="row">${navigator.share ? `<button class="primary grow" data-act="card-share">Del</button>` : ""}<button class="grow" data-act="copy" data-target="allergycard">Kopiér</button><button data-act="sheet-close">Luk</button></div></div>`);
+    <p class="muted">${saved && text === undefined ? "Viser jeres gemte tekst. " : ""}Vælger du personer til eller fra, laves teksten forfra ud fra familiens allergier.</p>
+    <label for="allergycard" class="sr-only">Allergikortets tekst</label>
+    <textarea id="allergycard" class="card-text" rows="14" maxlength="3000">${esc(value)}</textarea>
+    <div class="row"><button class="primary grow" data-act="card-save">Gem tekst</button>${saved ? `<button class="grow" data-act="card-reset">Lav ny tekst</button>` : ""}</div>
+    <div class="row">${navigator.share ? `<button class="grow" data-act="card-share">Del</button>` : ""}<button class="grow" data-act="copy" data-target="allergycard">Kopiér</button><button data-act="sheet-close">Luk</button></div></div>`);
 }
 
 function shareLink() { return `${location.origin}/#kode=${encodeURIComponent(S.code)}`; }
@@ -543,7 +548,8 @@ function sheetMember(m) {
 
 // ---------------------------------------------------------------- handlinger
 async function copyFrom(id) {
-  const text = $(`#${id}`)?.textContent ?? "";
+  const el = $(`#${id}`);
+  const text = el ? (el.value ?? el.textContent) : "";
   try { await navigator.clipboard.writeText(text); toast("Kopieret"); }
   catch { toast("Kunne ikke kopiere – markér teksten og kopiér selv.", true); }
 }
@@ -583,8 +589,16 @@ const ACTIONS = {
   "lunch-shop": async () => { const r = await api("lunch_shop"); if (r) toast(`${r.added} vare(r) lagt på indkøbslisten`); },
   "price-remove": (d) => api("price_set", { name: d.name, price: "" }),
   "allergy-card": () => { S.allergyCard = null; sheetAllergyCard(); },
-  "card-toggle": (d) => { const ids = S.allergyCard ?? []; S.allergyCard = ids.includes(d.id) ? ids.filter((x) => x !== d.id) : [...ids, d.id]; sheetAllergyCard(); },
-  "card-share": async () => { try { await navigator.share({ title: "Allergikort", text: $("#allergycard").textContent }); } catch { /* annulleret */ } },
+  "card-toggle": (d) => { const ids = S.allergyCard ?? []; S.allergyCard = ids.includes(d.id) ? ids.filter((x) => x !== d.id) : [...ids, d.id]; sheetAllergyCard(allergyCardText(S.view, S.allergyCard)); },
+  "card-save": async () => {
+    const text = $("#allergycard").value.trim();
+    if (await api("settings_save", { allergy_card: text })) { toast(text ? "Allergikort gemt" : "Allergikortet laves igen ud fra familien"); sheetAllergyCard(); }
+  },
+  "card-reset": async () => {
+    if (!confirm("Slet jeres rettede tekst og lav kortet forfra ud fra familiens allergier?")) return;
+    if (await api("settings_save", { allergy_card: "" })) { toast("Allergikortet er lavet forfra"); sheetAllergyCard(); }
+  },
+  "card-share": async () => { try { await navigator.share({ title: "Allergikort", text: $("#allergycard").value }); } catch { /* annulleret */ } },
   "push-on": pushOn,
   "push-off": pushOff,
   "push-test": async () => { if (await api("push_test", { endpoint: store.get("mymatti-push-endpoint") })) toast("Testen er sendt"); },

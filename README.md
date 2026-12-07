@@ -23,7 +23,8 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
 - **Priser** – priser gemmes, når en ordre afsluttes (eller af Claude med `set_prices`), og bruges til at vise
   opskrifternes kostpris og et skøn over indkøbslisten.
 - **Indkøb i butikken** – søgefelt på listen, og varer i kurven samles nederst under "✓ I kurven".
-- **Allergikort** – kort tekst med familiens allergier til restaurant, skole eller bedsteforældre (del eller kopiér).
+- **Allergikort** – kort tekst med familiens allergier til restaurant, skole eller bedsteforældre. Teksten kan rettes
+  (fx med telefonnummer eller hvor medicinen ligger) og gemmes på husstanden, så den er ens på alle telefoner.
 - **Del med QR-kode** – under Familie vises en QR-kode med husstandens link (`#kode=…`). Den giver fuld adgang.
 - **Notifikationer** – "Brug snart" kl. 15 for varer, der udløber inden for 2 dage, og nye tilbagekaldelser, der
   passer på lager eller allergier (kl. 7–21). Web Push uden tredjepart; på iPhone skal appen først føjes til hjemmeskærmen.

@@ -172,6 +172,8 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
       if (p.shop_prefs !== undefined) s.shop_prefs = text(p.shop_prefs);
       if (p.traces_ok !== undefined) s.traces_ok = !!p.traces_ok;
       if (p.oevrige_regler !== undefined) s.oevrige_regler = text(p.oevrige_regler, 1000);
+      // Familiens egen tekst til allergikortet. Tom tekst = kortet laves ud fra familiens allergier.
+      if (p.allergy_card !== undefined) s.allergy_card = text(p.allergy_card, 3000);
       if (p.bilka_url !== undefined) {
         const url = text(p.bilka_url, 300);
         if (!/^https:\/\/.+\{q\}/.test(url)) throw new ApiError("Søge-linket skal starte med https:// og indeholde {q}.");

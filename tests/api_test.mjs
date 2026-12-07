@@ -26,6 +26,13 @@ assert.equal(state.family.length, 1);
 await fails("settings_save", { bilka_url: "javascript:alert(1)//{q}" }, "https://");
 await run("settings_save", { persons: 99, budget_month: 6000, traces_ok: false });
 assert.deepEqual([state.settings.persons, state.settings.budget_month, state.settings.traces_ok], [20, 6000, false]);
+await run("settings_save", { allergy_card: "  Emma: ingen mælk.\nRing til mor: 12 34 56 78  " });
+assert.equal(state.settings.allergy_card, "Emma: ingen mælk.\nRing til mor: 12 34 56 78");
+assert.equal(state.settings.persons, 20, "allergikortet ændrer ikke andre indstillinger");
+await run("settings_save", { allergy_card: "x".repeat(5000) });
+assert.equal(state.settings.allergy_card.length, 3000);
+await run("settings_save", { allergy_card: "" });
+assert.equal(state.settings.allergy_card, "");
 
 const parsed = await run("parse_text", { text: "2 l havremælk, 1 pk smør, 400 g kyllingebryst, 500 g hakkebøf" });
 assert.equal(parsed.save, undefined);
