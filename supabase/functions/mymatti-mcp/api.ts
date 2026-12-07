@@ -82,7 +82,8 @@ export function view(state: State, deps: Deps): Any {
     })),
     budget: { month: budget, spent: L.monthSpent(state) },
     suggestions: state.suggestions.map((r: Any) => recipe({ ...r, avoid_hits: avoidRecipeHits(r, avoidRules) })),
-    saved_recipes: state.saved_recipes.map((r: Any) => recipe({
+    // Favoritter først; ellers i den rækkefølge, de blev gemt.
+    saved_recipes: [...state.saved_recipes].sort((a: Any, b: Any) => Number(!!b.favorite) - Number(!!a.favorite)).map((r: Any) => recipe({
       ...r, allergy_hits: L.checkRecipe(r, profile), avoid_hits: avoidRecipeHits(r, avoidRules),
     })),
     log: state.log.slice(0, 10),
@@ -267,7 +268,13 @@ export async function act(state: State, action: string, p: Any, deps: Deps): Pro
     case "recipe_save": {
       const r = findRecipe(p.id);
       if (r.allergy_hits?.length) throw new ApiError("Opskriften rammer familiens allergier og kan ikke gemmes.");
-      if (!state.saved_recipes.some((x: Any) => x.title === r.title)) state.saved_recipes.push({ ...r, id: L.newId() });
+      if (!state.saved_recipes.some((x: Any) => x.title === r.title)) state.saved_recipes.push({ ...r, id: L.newId(), favorite: !!p.favorite });
+      return { save: true };
+    }
+    case "recipe_favorite": {
+      const r = state.saved_recipes.find((x: Any) => x.id === p.id);
+      if (!r) throw new ApiError("Opskriften findes ikke længere.");
+      r.favorite = !!p.favorite;
       return { save: true };
     }
     case "recipe_delete":

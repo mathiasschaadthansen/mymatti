@@ -8,7 +8,8 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
 - **Lager** – skriv varerne frit, indsæt en ordrebekræftelse, eller tag et foto af køleskab eller bon.
   Varerne vises som kort med plus/minus. Faste varer med et minimum kommer selv på indkøbslisten.
 - **Opskrifter** – forslag ud fra lageret, hvor varer der udløber snart bruges først (kræver AI-nøgle,
-  ellers spørger man Claude). "Lavet" trækker forbruget fra lageret.
+  ellers spørger man Claude). "Lavet" trækker forbruget fra lageret. Gemte opskrifter kan markeres som
+  ❤️ favoritter, der vises først og har deres egen fane; Claude kan gøre det samme med `set_recipe_favorite`.
 - **Indkøb** – samlet liste med søge-link til Bilka ToGo pr. vare og en færdig besked til Claude med
   [HandleMCP](https://handlemcp.dk/bilkatogo-api/), som kan fylde kurven. Man bestiller og betaler selv.
 - **Allergier** – de 14 EU-allergener plus fritekst pr. familiemedlem. Opskrifter tjekkes to gange:

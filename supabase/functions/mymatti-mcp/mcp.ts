@@ -13,6 +13,7 @@ const INSTRUCTIONS = `Mymatti er en dansk families madlager, allergier og indkø
 - Undgå varer på undgå-listen, og bed brugeren tjekke varedeklarationen. Undgå-listen er husstandens egne regler, ikke allergier:
   "undgaa_advarsel" er en advarsel, ikke en afvisning. "oevrige_regler" er husstandens øvrige regler i fritekst.
 - Brug lagerets varer først, især dem der udløber snart. Opdatér lageret med update_inventory, når brugeren har lavet en ret.
+- Gemte opskrifter kan være favoritter. Foreslå gerne favoritterne, når brugeren mangler idéer, og markér med set_recipe_favorite, når brugeren beder om det.
 - Du må aldrig bestille eller betale. Indkøb lægges på listen eller i kurven; brugeren gennemfører selv hos Bilka ToGo.`;
 
 const str = { type: "string" }, numT = { type: "number" }, bool = { type: "boolean" };
@@ -136,8 +137,18 @@ const TOOLS: Any[] = [
         },
         steps: { type: "array", items: str },
         tip: str,
+        favorit: { ...bool, description: "true = gem som favorit" },
       },
       required: ["title", "ingredients", "steps"],
+    },
+  },
+  {
+    name: "set_recipe_favorite",
+    description: "Markér en gemt opskrift som favorit, eller fjern den fra favoritterne. Find opskriften med titel.",
+    inputSchema: {
+      type: "object",
+      properties: { title: { ...str, description: "Titlen på en gemt opskrift" }, favorit: { ...bool, description: "false fjerner den fra favoritterne" } },
+      required: ["title"],
     },
   },
   {
@@ -201,6 +212,7 @@ function household(state: State): Any {
     })),
     budget: budget ? { maaned_kr: budget, brugt_kr: L.monthSpent(state) } : null,
     gemte_opskrifter: state.saved_recipes.map((r: Any) => r.title),
+    favoritter: state.saved_recipes.filter((r: Any) => r.favorite).map((r: Any) => r.title),
   };
 }
 
@@ -344,6 +356,7 @@ export function callTool(state: State, name: string, args: Any): Result {
         steps: Array.isArray(args.steps) ? args.steps.map(String) : [],
         allergens: [] as string[],
         tip: String(args.tip ?? ""),
+        favorite: false,
       };
       if (!recipe.title || !recipe.ingredients.length) return { error: true, out: "Opskriften mangler titel eller ingredienser." };
       const hits = L.checkRecipe(recipe, L.familyProfile(state));
@@ -352,9 +365,22 @@ export function callTool(state: State, name: string, args: Any): Result {
         return { error: true, out: { afvist: "Opskriften rammer familiens allergier og er ikke gemt.", advarsler: hits, undgaa_advarsel: avoid } };
       }
       recipe.allergens = [...new Set(recipe.ingredients.flatMap((i) => L.allergensIn(i.name)))];
+      // En opskrift, der gemmes igen, beholder sin favoritmarkering, medmindre andet angives.
+      const old = state.saved_recipes.find((r: Any) => r.title === recipe.title);
+      recipe.favorite = typeof args.favorit === "boolean" ? args.favorit : !!old?.favorite;
       state.saved_recipes = [...state.saved_recipes.filter((r: Any) => r.title !== recipe.title), recipe];
       // Undgå-listen afviser aldrig en opskrift – den giver kun en advarsel.
-      return { save: true, out: { gemt: recipe.title, undgaa_advarsel: avoid } };
+      return { save: true, out: { gemt: recipe.title, favorit: recipe.favorite, undgaa_advarsel: avoid } };
+    }
+    case "set_recipe_favorite": {
+      const title = String(args.title ?? "").trim().toLowerCase();
+      const r = state.saved_recipes.find((x: Any) => x.title.toLowerCase() === title) ??
+        state.saved_recipes.find((x: Any) => title && x.title.toLowerCase().includes(title));
+      if (!r) {
+        return { error: true, out: `Ingen gemt opskrift hedder "${args.title ?? ""}". Gem den først med save_recipe. Gemte: ${state.saved_recipes.map((x: Any) => x.title).join(", ") || "(ingen)"}` };
+      }
+      r.favorite = args.favorit !== false;
+      return { save: true, out: { opskrift: r.title, favorit: r.favorite, favoritter: state.saved_recipes.filter((x: Any) => x.favorite).map((x: Any) => x.title) } };
     }
     case "update_rules": {
       const added: string[] = [], removed: string[] = [], missing: string[] = [];

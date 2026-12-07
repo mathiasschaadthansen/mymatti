@@ -182,7 +182,7 @@ function viewLager(v) {
 
 function recipeCard(r, v, saved) {
   const missing = r.ingredients.filter((i) => !i.in_stock);
-  let html = `<div class="card"><h3>${esc(r.title)}</h3>
+  let html = `<div class="card"><h3>${saved && r.favorite ? `<span aria-label="Favorit">❤️</span> ` : ""}${esc(r.title)}</h3>
     <p class="muted">⏱ ${esc(r.time_min ?? "?")} min · 👥 ${esc(r.servings ?? "?")} pers. · ${missing.length ? `🛒 mangler ${missing.length}` : "✅ alt på lager"}</p>`;
   if (r.allergy_hits?.length) html += `<div class="card alert"><b>Indeholder allergener for familien</b><ul class="plain">${r.allergy_hits.map((h) => `<li class="alert-text">${esc(h)}</li>`).join("")}</ul></div>`;
   if (r.avoid_hits?.length) html += `<div class="card warn"><b>Står på jeres undgå-liste</b><ul class="plain">${r.avoid_hits.map((h) => `<li>${esc(h)}</li>`).join("")}</ul><p class="muted">Ikke en allergi – tjek varedeklarationen, eller vælg et alternativ.</p></div>`;
@@ -198,16 +198,22 @@ function recipeCard(r, v, saved) {
   } else {
     html += `<div class="row even"><button data-act="recipe-shop" data-id="${r.id}"${missing.length ? "" : " disabled"} aria-label="Læg manglende varer på indkøbslisten">🛒 Mangler</button>
       <button data-act="cook" data-id="${r.id}">✅ Lavet</button>
-      ${saved ? `<button class="danger" data-act="recipe-delete" data-id="${r.id}">Fjern</button>` : `<button data-act="recipe-save" data-id="${r.id}"${v.saved_recipes.some((x) => x.title === r.title) ? " disabled" : ""}>⭐ Gem</button>`}</div>`;
+      ${saved ? `<button data-act="recipe-favorite" data-id="${r.id}" data-on="${r.favorite ? "" : "1"}" aria-pressed="${!!r.favorite}">${r.favorite ? "❤️ Favorit" : "🤍 Favorit"}</button><button class="danger" data-act="recipe-delete" data-id="${r.id}">Fjern</button>` : `<button data-act="recipe-save" data-id="${r.id}"${v.saved_recipes.some((x) => x.title === r.title) ? " disabled" : ""}>⭐ Gem</button>`}</div>`;
   }
   return html + `</div>`;
 }
 
 function viewOpskrifter(v) {
   let html = `<h1>Opskrifter</h1><div class="chips"><button class="chip" data-act="recipe-tab" data-rt="forslag" aria-pressed="${S.recipeTab === "forslag"}">Forslag</button>
-    <button class="chip" data-act="recipe-tab" data-rt="gemte" aria-pressed="${S.recipeTab === "gemte"}">Gemte (${v.saved_recipes.length})</button></div>`;
+    <button class="chip" data-act="recipe-tab" data-rt="gemte" aria-pressed="${S.recipeTab === "gemte"}">Gemte (${v.saved_recipes.length})</button>
+    <button class="chip" data-act="recipe-tab" data-rt="favoritter" aria-pressed="${S.recipeTab === "favoritter"}">❤️ Favoritter (${v.saved_recipes.filter((r) => r.favorite).length})</button></div>`;
   if (S.recipeTab === "gemte") {
     return html + (v.saved_recipes.length ? v.saved_recipes.map((r) => recipeCard(r, v, true)).join("") : `<p class="muted">Ingen gemte opskrifter endnu.</p>`);
+  }
+  if (S.recipeTab === "favoritter") {
+    const favs = v.saved_recipes.filter((r) => r.favorite);
+    return html + (favs.length ? favs.map((r) => recipeCard(r, v, true)).join("")
+      : `<p class="muted">Ingen favoritter endnu. Tryk 🤍 Favorit på en gemt opskrift for at tilføje den.</p>`);
   }
   if (!v.ai_available) html += `<div class="card warn"><p>Opskriftsforslag her i appen kræver, at AI er sat op. Du kan i stedet spørge Claude, hvis Mymatti er tilsluttet der.</p></div>`;
   else if (!v.inventory.some((i) => i.qty > 0)) html += `<div class="card"><p>Lageret er tomt – tilføj varer først.</p></div>`;
@@ -371,6 +377,7 @@ const ACTIONS = {
   "recipe-shop": async (d) => { const r = await api("recipe_shop", { id: d.id }); if (r) toast(`${r.added} vare(r) lagt på indkøbslisten`); },
   "recipe-save": async (d) => { if (await api("recipe_save", { id: d.id })) toast("Opskrift gemt"); },
   "recipe-delete": (d) => api("recipe_delete", { id: d.id }),
+  "recipe-favorite": async (d) => { if (await api("recipe_favorite", { id: d.id, favorite: !!d.on }, { quiet: true })) toast(d.on ? "Tilføjet til favoritter" : "Fjernet fra favoritter"); },
   cook: (d) => { S.cooking = d.id; },
   "cook-cancel": () => { S.cooking = null; },
 };

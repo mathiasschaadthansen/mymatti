@@ -66,6 +66,17 @@ assert.equal(ok.allergy_hits.length, 0);
 assert.ok(omelet.allergy_hits.length && hidden.allergy_hits[0].includes("angivet af AI"));
 await fails("recipe_save", { id: omelet.id }, "allergier");
 await run("recipe_save", { id: ok.id });
+// Favoritter: kun gemte opskrifter, og de vises først.
+state.saved_recipes.unshift({ id: "andet", title: "Andet", ingredients: [], steps: [] });
+const savedOk = state.saved_recipes.find((r) => r.title === ok.title);
+assert.equal(savedOk.favorite, false);
+await run("recipe_favorite", { id: savedOk.id, favorite: true });
+assert.equal(savedOk.favorite, true);
+assert.deepEqual(view(state, deps).saved_recipes.map((r) => r.title), [ok.title, "Andet"]);
+await run("recipe_favorite", { id: savedOk.id, favorite: false });
+assert.equal(savedOk.favorite, false);
+await fails("recipe_favorite", { id: ok.id, favorite: true }, "findes ikke"); // et forslag, ikke en gemt opskrift
+state.saved_recipes = state.saved_recipes.filter((r) => r.id !== "andet");
 assert.equal((await run("recipe_shop", {})).extra.added, 1);
 assert.equal(state.shopping[0].name, "Ris");
 await run("recipe_cooked", { id: ok.id, used: [{ inventory_id: chicken.id, qty: 400 }, { inventory_id: "nope", qty: 5 }] });
