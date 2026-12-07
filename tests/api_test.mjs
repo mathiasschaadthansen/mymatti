@@ -22,10 +22,39 @@ await run("family_save", { member: { name: "Emma", allergies: ["maelk", "findes-
 assert.deepEqual(state.family[0].allergies, ["maelk"]);
 await run("family_save", { member: { id: state.family[0].id, name: "Emma", allergies: ["maelk", "aeg"], other_allergies: "oksekød" } });
 assert.equal(state.family.length, 1);
+// Alder: fødselsår gemmes, ugyldige afvises, og alderen kommer med i AI-prompten.
+const year = Number(new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Copenhagen" }).format(new Date()).slice(0, 4));
+await fails("family_save", { member: { id: state.family[0].id, name: "Emma", birth_year: "18" } }, "fire cifre");
+await fails("family_save", { member: { id: state.family[0].id, name: "Emma", birth_year: String(year + 1) } }, "fire cifre");
+await run("family_save", { member: { id: state.family[0].id, name: "Emma", allergies: ["maelk", "aeg"], other_allergies: "oksekød", birth_year: String(year - 3) } });
+assert.equal(state.family[0].birth_year, year - 3);
+{
+  const { buildRecipePrompt: brp } = await import("../supabase/functions/mymatti-mcp/ai.ts");
+  const prompt = brp([], familyProfile(state), { count: 1, meal: "Madpakke", persons: 1, max_time: 20, max_missing: 0, traces: "" });
+  assert.ok(prompt.includes("Emma (3 år)") && prompt.includes("under 5 år"), "alder og børneråd i prompten");
+  const { lunchPlan } = await import("../supabase/functions/mymatti-mcp/planning.ts");
+  const s4 = normalizeState({ family: [{ id: "k", name: "Lille", allergies: [], birth_year: year - 2 }], settings: { madpakke_for: ["k"] },
+    inventory: [{ id: "n", name: "Hasselnødder", qty: 1, unit: "pose", location: "Kolonial" }, { id: "r", name: "Rosiner", qty: 1, unit: "pk", location: "Kolonial" }] });
+  const lp = lunchPlan(s4, []);
+  assert.deepEqual(lp.for[0].age, 2);
+  assert.deepEqual(lp.groups.find((g) => g.key === "snack").options.map((o) => o.name), ["Rosiner"]);
+  assert.equal(lp.notes.length, 1);
+  s4.family[0].birth_year = year - 8;
+  assert.deepEqual([lunchPlan(s4, []).groups.find((g) => g.key === "snack").count, lunchPlan(s4, []).notes.length], [2, 0]);
+}
+await run("family_save", { member: { id: state.family[0].id, name: "Emma", allergies: ["maelk", "aeg"], other_allergies: "oksekød" } });
+assert.equal(state.family[0].birth_year, null, "tomt fødselsår fjerner alderen");
 
 await fails("settings_save", { bilka_url: "javascript:alert(1)//{q}" }, "https://");
 await run("settings_save", { persons: 99, budget_month: 6000, traces_ok: false });
 assert.deepEqual([state.settings.persons, state.settings.budget_month, state.settings.traces_ok], [20, 6000, false]);
+await run("settings_save", { allergy_card: "  Emma: ingen mælk.\nRing til mor: 12 34 56 78  " });
+assert.equal(state.settings.allergy_card, "Emma: ingen mælk.\nRing til mor: 12 34 56 78");
+assert.equal(state.settings.persons, 20, "allergikortet ændrer ikke andre indstillinger");
+await run("settings_save", { allergy_card: "x".repeat(5000) });
+assert.equal(state.settings.allergy_card.length, 3000);
+await run("settings_save", { allergy_card: "" });
+assert.equal(state.settings.allergy_card, "");
 
 const parsed = await run("parse_text", { text: "2 l havremælk, 1 pk smør, 400 g kyllingebryst, 500 g hakkebøf" });
 assert.equal(parsed.save, undefined);
@@ -66,6 +95,17 @@ assert.equal(ok.allergy_hits.length, 0);
 assert.ok(omelet.allergy_hits.length && hidden.allergy_hits[0].includes("angivet af AI"));
 await fails("recipe_save", { id: omelet.id }, "allergier");
 await run("recipe_save", { id: ok.id });
+// Favoritter: kun gemte opskrifter, og de vises først.
+state.saved_recipes.unshift({ id: "andet", title: "Andet", ingredients: [], steps: [] });
+const savedOk = state.saved_recipes.find((r) => r.title === ok.title);
+assert.equal(savedOk.favorite, false);
+await run("recipe_favorite", { id: savedOk.id, favorite: true });
+assert.equal(savedOk.favorite, true);
+assert.deepEqual(view(state, deps).saved_recipes.map((r) => r.title), [ok.title, "Andet"]);
+await run("recipe_favorite", { id: savedOk.id, favorite: false });
+assert.equal(savedOk.favorite, false);
+await fails("recipe_favorite", { id: ok.id, favorite: true }, "findes ikke"); // et forslag, ikke en gemt opskrift
+state.saved_recipes = state.saved_recipes.filter((r) => r.id !== "andet");
 assert.equal((await run("recipe_shop", {})).extra.added, 1);
 assert.equal(state.shopping[0].name, "Ris");
 await run("recipe_cooked", { id: ok.id, used: [{ inventory_id: chicken.id, qty: 400 }, { inventory_id: "nope", qty: 5 }] });

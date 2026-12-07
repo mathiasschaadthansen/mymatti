@@ -40,7 +40,7 @@ const init = await rpc("initialize", { protocolVersion: "2025-03-26" });
 assert.equal(init.result.protocolVersion, "2025-03-26");
 assert.equal(await handleRpc({ jsonrpc: "2.0", method: "notifications/initialized" }, store), null);
 const tools = (await rpc("tools/list")).result.tools;
-assert.equal(tools.length, 9);
+assert.equal(tools.length, 12);
 assert.ok(tools.some((t) => t.name === "update_rules"));
 assert.equal((await rpc("nope")).error.code, -32601);
 assert.equal((await rpc("tools/call", { name: "nope" })).error.code, -32602);
@@ -96,6 +96,21 @@ assert.equal((await call("save_recipe", recipe)).out.gemt, "Kylling i karry");
 r = await call("save_recipe", { ...recipe, title: "Flødekylling", ingredients: [{ name: "Piskefløde", amount: "2 dl" }] });
 assert.equal(r.isError, true);
 assert.equal(db.saved_recipes.length, 1);
+
+// Favoritter
+assert.deepEqual((await call("get_household")).out.favoritter, []);
+r = await call("set_recipe_favorite", { title: "kylling i karry" });
+assert.deepEqual([r.out.opskrift, r.out.favorit], ["Kylling i karry", true]);
+assert.deepEqual((await call("get_household")).out.favoritter, ["Kylling i karry"]);
+r = await call("save_recipe", { ...recipe, steps: ["Steg", "Simre", "Server"] });
+assert.equal(r.out.favorit, true, "gemmes opskriften igen, beholder den sin favoritmarkering");
+r = await call("set_recipe_favorite", { title: "Kylling i karry", favorit: false });
+assert.deepEqual(r.out.favoritter, []);
+r = await call("set_recipe_favorite", { title: "Lasagne" });
+assert.equal(r.isError, true);
+r = await call("save_recipe", { ...recipe, title: "Karrysuppe", favorit: true });
+assert.equal(r.out.favorit, true);
+assert.deepEqual((await call("get_household")).out.favoritter, ["Karrysuppe"]);
 
 const before = saves;
 await call("check_allergens", { texts: ["Ris"] });

@@ -8,13 +8,28 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
 - **Lager** – skriv varerne frit, indsæt en ordrebekræftelse, eller tag et foto af køleskab eller bon.
   Varerne vises som kort med plus/minus. Faste varer med et minimum kommer selv på indkøbslisten.
 - **Opskrifter** – forslag ud fra lageret, hvor varer der udløber snart bruges først (kræver AI-nøgle,
-  ellers spørger man Claude). "Lavet" trækker forbruget fra lageret.
+  ellers spørger man Claude). "Lavet" trækker forbruget fra lageret. Gemte opskrifter kan markeres som
+  ❤️ favoritter, der vises først og har deres egen fane; Claude kan gøre det samme med `set_recipe_favorite`.
 - **Indkøb** – samlet liste med søge-link til Bilka ToGo pr. vare og en færdig besked til Claude med
   [HandleMCP](https://handlemcp.dk/bilkatogo-api/), som kan fylde kurven. Man bestiller og betaler selv.
 - **Allergier** – de 14 EU-allergener plus fritekst pr. familiemedlem. Opskrifter tjekkes to gange:
   AI'en får allergierne som krav, og bagefter frasorterer et uafhængigt ordbaseret tjek forslag, der rammer.
 - **Tilbagekaldte produkter** – Fødevarestyrelsens tilbagekald holdes op mod lageret og allergierne.
 - **Claude** – samme data kan bruges fra Claude som brugerdefineret connector (MCP).
+- **Ugeplan** – 7 dage frem med aftensmad (og evt. frokost/morgenmad). Gemte opskrifter kobles til lageret, som det er nu,
+  så man ser hvad der mangler, og ét tryk lægger det på indkøbslisten. Claude kan planlægge med `plan_meal`.
+- **Alder** – fødselsår (valgfrit) på familiemedlemmer. Alderen sendes med til Gemini og Claude, så retter og
+  madpakker passer til, hvem der spiser. Til børn under 5 år sorteres hele nødder fra madpakkerne.
+- **Madpakker** – forslag til hverdagene ud fra lageret (brød, pålæg, frugt & grønt, snack) uden AI, allergitjekket
+  for dem, der får madpakke.
+- **Priser** – priser gemmes, når en ordre afsluttes (eller af Claude med `set_prices`), og bruges til at vise
+  opskrifternes kostpris og et skøn over indkøbslisten.
+- **Indkøb i butikken** – søgefelt på listen, og varer i kurven samles nederst under "✓ I kurven".
+- **Allergikort** – kort tekst med familiens allergier til restaurant, skole eller bedsteforældre. Teksten kan rettes
+  (fx med telefonnummer eller hvor medicinen ligger) og gemmes på husstanden, så den er ens på alle telefoner.
+- **Del med QR-kode** – under Familie vises en QR-kode med husstandens link (`#kode=…`). Den giver fuld adgang.
+- **Notifikationer** – "Brug snart" kl. 15 for varer, der udløber inden for 2 dage, og nye tilbagekaldelser, der
+  passer på lager eller allergier (kl. 7–21). Web Push uden tredjepart; på iPhone skal appen først føjes til hjemmeskærmen.
 
 - **Undgå-liste** – husstandens egne regler om ingredienser og tilsætningsstoffer, fx E250 med aliaserne
   natriumnitrit, nitrit og nitritsalt. Varer og opskrifter, der rammer listen, får en advarsel – men bliver aldrig
@@ -32,7 +47,8 @@ Allergitjekket er en hjælp, ikke en garanti. Læs altid varedeklarationen.
 | Allergiregler | `mymatti/core.py` | Kilden. `python scripts/gen_allergens.py` genererer `allergens.ts`. |
 
 Serverens filer: `index.ts` (indgange og login), `api.ts` (handlinger bag siden), `mcp.ts` (Claude-værktøjer),
-`logic.ts` (lager, indkøb, allergitjek), `ai.ts` (Gemini), `recalls.ts` (tilbagekald).
+`logic.ts` (lager, indkøb, allergitjek), `ai.ts` (Gemini), `recalls.ts` (tilbagekald), `planning.ts` (ugeplan, madpakker,
+priser og match mellem opskrifter og lager), `push.ts` (Web Push: VAPID og kryptering), `notify.ts` (hvilke beskeder der sendes).
 
 ### Husstandskode
 
@@ -62,6 +78,8 @@ DEMO=1 node scripts/dev-server.mjs   # siden og API'et lokalt på http://localho
 node tests/api_test.mjs              # API-handlingerne
 node tests/mcp_test.mjs              # Claude-værktøjerne, og at allergireglerne stemmer med Python
 node tests/rules_test.mjs            # undgå-listen og at allergitjekket er uændret
+node tests/planning_test.mjs         # ugeplan, madpakker, priser og navnematch
+node tests/push_test.mjs             # Web Push-kryptering, VAPID og push-beskeder
 pip install pytest && python -m pytest   # allergireglerne i mymatti/core.py
 ```
 
@@ -71,7 +89,9 @@ Med `DEMO=1` oprettes en eksempel-husstand, hvis kode er `demo` gentaget 10 gang
 
 - **Netlify:** udgiver mappen `web` (se `netlify.toml`). Ingen byggekommando eller miljøvariabler.
 - **Supabase:** funktionen `mymatti-mcp` udgives med `verify_jwt = false` (den har sit eget login).
-  Tabellen oprettes med `supabase/schema.sql`.
+  Tabellerne oprettes med `supabase/schema.sql`; push-jobbet med `supabase/migrations/20261207120000_push.sql`
+  (pg_cron kalder `.../mymatti-mcp/cron` hver time med et token fra `mymatti_config`). VAPID-nøglerne laves af
+  funktionen selv første gang.
 - **AI (valgfrit):** læg en Gemini-nøgle som secret `GEMINI_API_KEY` på funktionen. Standardmodellen er
   `gemini-flash-lite-latest` og kan ændres med `GEMINI_MODEL`. Uden nøgle virker alt undtagen opskrifter
   og foto i appen.
