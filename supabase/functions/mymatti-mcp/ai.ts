@@ -15,6 +15,8 @@ const thinkingFor = (model: string) => (/lite/.test(model) ? null : { thinkingLe
 
 /** Tid, der holdes fri til lite-modellen, hvis den valgte model er overbelastet eller for langsom. */
 const FALLBACK_MS = 30_000;
+/** Den valgte model svarer normalt på ca. 20 sekunder. Er den langsommere, er den overbelastet, og lite-modellen tager over. */
+const FIRST_MS = 35_000;
 const RETRY = [429, 500, 502, 503, 504];
 
 async function call(key: string, model: string, parts: Any[], schema: Any, temperature: number): Promise<Any[]> {
@@ -31,7 +33,7 @@ async function call(key: string, model: string, parts: Any[], schema: Any, tempe
     if (left < 5_000) break;
     const thinking = noThinking.has(name) ? null : thinkingFor(name);
     const hasBackup = queue.slice(i + 1).some((m) => m !== name);
-    const limit = hasBackup ? Math.max(left - FALLBACK_MS, 5_000) : left;
+    const limit = hasBackup ? Math.max(Math.min(left - FALLBACK_MS, FIRST_MS), 5_000) : left;
     resp = null;
     try {
       resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${name}:generateContent`, {

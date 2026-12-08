@@ -646,9 +646,11 @@ const FORMS = {
   "lunch-for": async (f) => { if (await api("lunch_for", { members: f.getAll("member") })) toast("Gemt"); },
   price: async (f, form) => { if (await api("price_set", { name: f.get("name"), price: num(f.get("price")), amount: f.get("amount") })) { form.reset(); toast("Prisen er gemt"); } },
   "plan-free": async (f, form) => { if (await api("plan_set", { date: form.dataset.date, title: f.get("title") })) { closeSheet(); toast("Sat på ugeplanen"); } },
-  generate: async (f) => {
+  generate: async (f, form) => {
     const eaters = f.getAll("eater");
     if (S.view.family.length && !eaters.length) return toast("Vælg mindst én, der spiser med.", true);
+    const btn = form.querySelector("button.primary");
+    if (btn) btn.textContent = "Laver forslag … det tager typisk 20–40 sekunder";
     await api("recipes_generate", { eaters, meal: f.get("meal"), persons: f.get("persons"), max_time: f.get("max_time"), count: f.get("count"), max_missing: f.get("max_missing"), wishes: f.get("wishes") });
   },
   cooked: async (f, form) => {
