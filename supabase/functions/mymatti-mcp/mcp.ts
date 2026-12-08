@@ -15,8 +15,14 @@ const INSTRUCTIONS = `Mymatti er en dansk families madlager, allergier og indkø
   "undgaa_advarsel" er en advarsel, ikke en afvisning. "oevrige_regler" er husstandens øvrige regler i fritekst.
 - Tag hensyn til familiemedlemmernes alder (fx madpakker og portioner til børn). "alder" er null, hvis den ikke er oplyst.
 - Brug lagerets varer først, især dem der udløber snart. Opdatér lageret med update_inventory, når brugeren har lavet en ret.
-- Gemte opskrifter kan være favoritter. Foreslå gerne favoritterne, når brugeren mangler idéer, og markér med set_recipe_favorite, når brugeren beder om det.
-- Ugeplanen viser, hvad familien skal have de næste 7 dage. Sæt retter på med plan_meal, når brugeren beder om det.
+- Gemte opskrifter kan være favoritter ("favoritter" i get_household). Foreslå gerne favoritterne, når brugeren mangler idéer,
+  og tilføj eller fjern favoritter med update_favorites, når brugeren beder om det.
+- Ugeplanen ("ugeplan" i get_household) viser, hvad familien skal have de næste 7 dage. Tilføj, flyt eller fjern måltider med
+  update_mealplan, når brugeren beder om det. Angiv eaters, hvis ikke hele familien spiser med. Får du allergi_advarsel,
+  så sig det tydeligt til brugeren og foreslå en anden ret; undgaa_advarsel er kun en advarsel.
+- "kan_laves_nu" er gemte opskrifter, hvor alt er på lager. Varer matches på kerneordet, så "Nakkekoteletter" finder
+  "Marinerede nakkekotelet-strimler". Når en ret er lavet, kan du trække ingredienserne fra med update_inventory og
+  opskriftens egne navne.
 - Når du ser priser (fx hos Bilka ToGo), så gem dem med set_prices, så appen kan regne opskrifternes pris ud.
 - Du må aldrig bestille eller betale. Indkøb lægges på listen eller i kurven; brugeren gennemfører selv hos Bilka ToGo.`;
 
@@ -147,26 +153,31 @@ const TOOLS: Any[] = [
     },
   },
   {
-    name: "set_recipe_favorite",
-    description: "Markér en gemt opskrift som favorit, eller fjern den fra favoritterne. Find opskriften med titel.",
-    inputSchema: {
-      type: "object",
-      properties: { title: { ...str, description: "Titlen på en gemt opskrift" }, favorit: { ...bool, description: "false fjerner den fra favoritterne" } },
-      required: ["title"],
-    },
-  },
-  {
-    name: "plan_meal",
-    description: "Sæt en ret på ugeplanen for en dato, eller fjern den. Er titlen en gemt opskrift, kobles den til opskriften; ellers gemmes titlen som fritekst (fx 'Pizza').",
+    name: "update_mealplan",
+    description: "Tilføj, flyt eller fjern et måltid på ugeplanen. Er titlen en gemt opskrift, kobles den til opskriften; ellers gemmes den som fritekst (fx 'Pizza'). Retten allergitjekkes mod dem, der spiser med, og svaret har allergi_advarsel og undgaa_advarsel. Get_household viser planen under \"ugeplan\".",
     inputSchema: {
       type: "object",
       properties: {
-        date: { ...str, description: "Dato ÅÅÅÅ-MM-DD" },
-        title: { ...str, description: "Rettens navn – helst titlen på en gemt opskrift" },
+        date: { ...str, description: "Dato ÅÅÅÅ-MM-DD for måltidet (ved flyt: hvor det står nu)" },
         meal: { type: "string", enum: P.MEALS, description: "Standard: Aftensmad" },
+        title: { ...str, description: "Tilføj: rettens navn – helst titlen på en gemt opskrift" },
+        move_to_date: { ...str, description: "Flyt: ny dato ÅÅÅÅ-MM-DD" },
+        move_to_meal: { type: "string", enum: P.MEALS, description: "Flyt: nyt måltid (standard: det samme)" },
         remove: { ...bool, description: "true fjerner måltidet fra planen" },
+        eaters: { type: "array", items: str, description: "Navne på dem, der spiser med. Udelad for hele familien." },
       },
       required: ["date"],
+    },
+  },
+  {
+    name: "update_favorites",
+    description: "Tilføj eller fjern gemte opskrifter som favoritter, fundet på navn. Get_household viser dem under \"favoritter\".",
+    inputSchema: {
+      type: "object",
+      properties: {
+        add: { type: "array", items: str, description: "Titler på gemte opskrifter, der skal være favoritter" },
+        remove: { type: "array", items: str, description: "Titler på opskrifter, der ikke længere skal være favoritter" },
+      },
     },
   },
   {
@@ -254,7 +265,7 @@ function household(state: State): Any {
     budget: budget ? { maaned_kr: budget, brugt_kr: L.monthSpent(state) } : null,
     gemte_opskrifter: state.saved_recipes.map((r: Any) => r.title),
     kan_laves_nu: state.saved_recipes
-      .filter((r: Any) => r.ingredients?.length && P.relinkRecipe(r, state.inventory).ingredients.every((i: Any) => i.in_stock))
+      .filter((r: Any) => P.canMakeNow(r, state.inventory))
       .map((r: Any) => r.title),
     ugeplan: P.weekDays().map((date) => ({
       dato: date,
@@ -271,6 +282,88 @@ function avoidWarnings(state: State, texts: string[], key: "tekst" | "vare"): An
   return texts
     .map((t) => ({ [key]: t, rammer: L.avoidHits(t, state.settings.undgaa) }))
     .filter((r) => r.rammer.length);
+}
+
+/** Gemt opskrift med titlen (uden forskel på store og små bogstaver). loose = også en titel, der indeholder teksten. */
+function findSaved(state: State, title: string, loose = false): Any | null {
+  const t = P.normName(title);
+  if (!t) return null;
+  return state.saved_recipes.find((r: Any) => P.normName(r.title) === t) ??
+    (loose ? state.saved_recipes.find((r: Any) => P.normName(r.title).includes(t)) : null) ?? null;
+}
+
+/** Måltidets navn som i planen ("aftensmad" → "Aftensmad"). Tom = Aftensmad, ukendt = null. */
+function mealName(v: unknown): string | null {
+  const m = String(v ?? "").trim().toLowerCase();
+  return m ? P.MEALS.find((x) => x.toLowerCase() === m) ?? null : "Aftensmad";
+}
+
+/** Allergi- og undgå-tjek af en ret på planen: den gemte opskrift, eller bare titlen, hvis den er fritekst. */
+function mealWarnings(state: State, entry: Any, eaters: string[] | null): Any {
+  const profile = L.familyProfile(state, eaters);
+  const recipe = entry.recipe_id ? state.saved_recipes.find((r: Any) => r.id === entry.recipe_id) : null;
+  const texts = recipe ? [recipe.title, ...(recipe.ingredients ?? []).map((i: Any) => String(i.name ?? ""))] : [entry.title];
+  return {
+    tjekket_for: profile.names,
+    allergi_advarsel: recipe ? L.checkRecipe(recipe, profile) : L.checkText(entry.title, profile),
+    undgaa_advarsel: avoidWarnings(state, texts, "tekst"),
+    mangler: recipe ? P.missingFor(recipe, state.inventory) : null,
+  };
+}
+
+function updateMealplan(state: State, args: Any): Result {
+  const date = String(args.date ?? "").trim();
+  const meal = mealName(args.meal);
+  if (!meal) return { error: true, out: `Ukendt måltid "${args.meal}". Vælg mellem: ${P.MEALS.join(", ")}.` };
+  const eaters = Array.isArray(args.eaters) && args.eaters.length ? args.eaters.map(String) : null;
+  if (eaters && L.familyProfile(state, eaters).names.length !== eaters.length) {
+    return { error: true, out: `Kender ikke alle navne. Familien er: ${state.family.map((m: Any) => m.name).join(", ") || "(ingen oprettet)"}` };
+  }
+  const at = (d: string, m: string) => state.plan.find((x: Any) => x.date === d && x.meal === m) ?? null;
+  const day = (d: string) => state.plan.filter((x: Any) => x.date === d).map((x: Any) => ({ maaltid: x.meal, ret: x.title }));
+
+  if (args.remove) {
+    const entry = at(date, meal);
+    if (!entry) return { error: true, out: `Der står ikke noget til ${meal.toLowerCase()} ${date}.` };
+    state.plan = state.plan.filter((x: Any) => x !== entry);
+    return { save: true, out: { fjernet: entry.title, dato: date, maaltid: meal, dagen_nu: day(date) } };
+  }
+
+  if (args.move_to_date !== undefined || args.move_to_meal !== undefined) {
+    const entry = at(date, meal);
+    if (!entry) return { error: true, out: `Der står ikke noget til ${meal.toLowerCase()} ${date}, som kan flyttes.` };
+    const toDate = String(args.move_to_date ?? date).trim();
+    const toMeal = args.move_to_meal === undefined ? meal : mealName(args.move_to_meal);
+    if (!toMeal) return { error: true, out: `Ukendt måltid "${args.move_to_meal}". Vælg mellem: ${P.MEALS.join(", ")}.` };
+    if (toDate === date && toMeal === meal) return { error: true, out: "Måltidet står allerede der." };
+    const replaced = at(toDate, toMeal);
+    state.plan = state.plan.filter((x: Any) => x !== entry);
+    try {
+      const moved = P.planSet(state, { date: toDate, meal: toMeal, recipe_id: entry.recipe_id, title: entry.title });
+      return {
+        save: true,
+        out: { flyttet: moved.title, fra: { dato: date, maaltid: meal }, til: { dato: moved.date, maaltid: moved.meal },
+          erstattede: replaced?.title ?? null, ...mealWarnings(state, moved, eaters) },
+      };
+    } catch (err) {
+      return { error: true, out: (err as Error).message };
+    }
+  }
+
+  const title = String(args.title ?? "").trim();
+  if (!title) return { error: true, out: "Skriv rettens navn i title, eller brug remove eller move_to_date." };
+  const recipe = findSaved(state, title);
+  const replaced = at(date, meal);
+  try {
+    const entry = P.planSet(state, { date, meal, recipe_id: recipe?.id, title });
+    return {
+      save: true,
+      out: { planlagt: entry.title, dato: entry.date, maaltid: entry.meal, gemt_opskrift: !!recipe,
+        erstattede: replaced && replaced.title !== entry.title ? replaced.title : null, ...mealWarnings(state, entry, eaters) },
+    };
+  } catch (err) {
+    return { error: true, out: (err as Error).message };
+  }
 }
 
 export function callTool(state: State, name: string, args: Any): Result {
@@ -314,7 +407,8 @@ export function callTool(state: State, name: string, args: Any): Result {
     case "update_inventory": {
       const done: string[] = [], missing: string[] = [];
       for (const ch of list(args.changes)) {
-        const item = L.findItem(state, ch);
+        // Navnet matches på kerneordet, så "Nakkekoteletter" finder "Marinerede nakkekotelet-strimler".
+        const item = ch.id ? state.inventory.find((i: Any) => i.id === ch.id) ?? null : P.matchItem(String(ch.name ?? ""), state.inventory);
         if (!item) { missing.push(String(ch.name ?? ch.id ?? "?")); continue; }
         if (ch.remove) {
           state.inventory = state.inventory.filter((i: Any) => i !== item);
@@ -420,6 +514,29 @@ export function callTool(state: State, name: string, args: Any): Result {
       // Undgå-listen afviser aldrig en opskrift – den giver kun en advarsel.
       return { save: true, out: { gemt: recipe.title, favorit: recipe.favorite, undgaa_advarsel: avoid } };
     }
+    case "update_mealplan":
+      return updateMealplan(state, args);
+    case "update_favorites": {
+      const added: string[] = [], removed: string[] = [], missing: string[] = [];
+      for (const [titles, fav, done] of [[args.add, true, added], [args.remove, false, removed]] as const) {
+        for (const t of Array.isArray(titles) ? titles : []) {
+          const r = findSaved(state, String(t), true);
+          if (!r) { missing.push(String(t)); continue; }
+          r.favorite = fav;
+          done.push(r.title);
+        }
+      }
+      if (!added.length && !removed.length && !missing.length) return { error: true, out: "Angiv opskrifter i add eller remove." };
+      return {
+        save: added.length > 0 || removed.length > 0,
+        out: {
+          tilfoejet: added, fjernet: removed, ikke_fundet: missing,
+          favoritter: state.saved_recipes.filter((x: Any) => x.favorite).map((x: Any) => x.title),
+          ...(missing.length ? { gemte_opskrifter: state.saved_recipes.map((x: Any) => x.title) } : {}),
+        },
+      };
+    }
+    // Ældre navne fra før update_mealplan og update_favorites. Vises ikke længere, men virker stadig.
     case "set_recipe_favorite": {
       const title = String(args.title ?? "").trim().toLowerCase();
       const r = state.saved_recipes.find((x: Any) => x.title.toLowerCase() === title) ??
@@ -478,6 +595,9 @@ export function callTool(state: State, name: string, args: Any): Result {
   }
 }
 
+/** Gamle værktøjsnavne, som Claude kan have gemt fra før. De virker stadig, men vises ikke i tools/list. */
+const LEGACY = ["plan_meal", "set_recipe_favorite"];
+
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 /** Behandl én JSON-RPC-besked. Returnerer null for notifikationer. */
@@ -504,7 +624,7 @@ export async function handleRpc(msg: Any, store: Store): Promise<Any | null> {
       return reply({ tools: TOOLS });
     case "tools/call": {
       const name = msg.params?.name;
-      if (!TOOLS.some((t) => t.name === name)) return fail(-32602, `Unknown tool: ${name}`);
+      if (!TOOLS.some((t) => t.name === name) && !LEGACY.includes(name)) return fail(-32602, `Unknown tool: ${name}`);
       try {
         const state = L.normalizeState(await store.load());
         const res = callTool(state, name, msg.params?.arguments);

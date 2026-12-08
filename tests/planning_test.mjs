@@ -28,6 +28,46 @@ const differ = [
 ];
 for (const [a, b] of differ) assert.ok(!P.sameThing(a, b), `«${a}» må ikke passe på «${b}»`);
 
+// Kerneordet: parenteser og ord som "kogte", "marinerede", "øko", "frost" og "hjemmelavet" ignoreres,
+// ental/flertal og sammensatte ord bliver til samme vare – men "på glas", "dåse" og "tørrede" er en anden vare.
+const core = [
+  ["Nakkekoteletter", "Marinerede nakkekotelet-strimler"], ["Nakkekoteletter", "Nakkekotelet-strimler, marinerede (til stegte ris)"],
+  ["Nakkekoteletter", "Nakkekoteletstrimler"], ["Nakkekotelet", "Nakkekoteletter"],
+  ["Jasminris", "Jasminris, kogte (til stegte ris)"], ["Ærter", "Ærter, fine (Änglamark, øko, frost)"],
+  ["Ferskenmarmelade", "Ferskenmarmelade (hjemmelavet 2/9-2026)"], ["Kartoffel", "Kartofler (øko, danske)"],
+  ["Æble", "Æbler"], ["Pærer", "Pære"], ["Grønne bønner", "Grønne bønner (frost, uden mærkat)"], ["Hjemmelavet pesto", "Pesto"],
+];
+for (const [a, b] of core) assert.ok(P.sameThing(a, b) && P.sameThing(b, a), `«${a}» burde passe på «${b}»`);
+const coreDiffer = [
+  ["Kartofler", "Kartofler på glas"], ["Kikærter", "Tørrede kikærter"], ["Rødkål", "Syltet rødkål"], ["Løg", "Stegte løg"],
+  ["Tomater", "Tomater på dåse"], ["Jasminris", "Basmatiris"], ["Ris", "Grødris"], ["Løg", "Løgpulver"],
+];
+for (const [a, b] of coreDiffer) assert.ok(!P.sameThing(a, b) && !P.sameThing(b, a), `«${a}» må ikke passe på «${b}»`);
+assert.equal(P.stem("nakkekoteletter"), P.stem("nakkekotelet"));
+assert.equal(P.stem("kartofler"), P.stem("kartoffel"));
+
+// "Kartofler på glas" er ikke friske kartofler – heller ikke når det er den eneste kartoffelvare.
+{
+  const inv = [item({ id: "glas", name: "Kartofler på glas", qty: 1, unit: "glas" })];
+  assert.equal(P.findStock("Kartofler", inv), null);
+  inv.push(item({ id: "fri", name: "Kartofler (øko, danske)", qty: 2, unit: "kg" }));
+  assert.equal(P.findStock("Kartofler", inv).id, "fri");
+  assert.equal(P.findStock("Kartofler på glas", inv).id, "glas");
+}
+
+// matchItem finder også faste varer på 0 og foretrækker samme navn, så en vare med noget tilbage.
+{
+  const inv = [
+    item({ id: "m0", name: "Mælk", qty: 0, unit: "l", min_qty: 1 }),
+    item({ id: "m1", name: "Mælk (øko)", qty: 1, unit: "l" }),
+    item({ id: "n", name: "Nakkekotelet-strimler, marinerede (til stegte ris)", qty: 400, unit: "g" }),
+  ];
+  assert.equal(P.matchItem("Mælk", inv).id, "m1", "normName er ens, og den har noget tilbage");
+  assert.equal(P.matchItem("Mælk", [inv[0]]).id, "m0");
+  assert.equal(P.matchItem("Nakkekoteletter", inv).id, "n");
+  assert.equal(P.matchItem("Løg", inv), null);
+}
+
 // findStock: kun varer med noget tilbage; nøjagtigt navn foretrækkes, ellers den der udløber først.
 {
   const inv = [
@@ -436,7 +476,8 @@ assert.deepEqual(P.lunchDays("2026-12-18"), ["2026-12-18"]);
     return { out, isError: r.isError };
   };
   const tools = (await handleRpc({ jsonrpc: "2.0", id: 0, method: "tools/list" }, store)).result.tools.map((t) => t.name);
-  assert.ok(tools.includes("plan_meal") && tools.includes("set_prices"));
+  assert.ok(["update_mealplan", "update_favorites", "set_prices"].every((t) => tools.includes(t)));
+  assert.ok(!tools.includes("plan_meal") && !tools.includes("set_recipe_favorite"), "de gamle navne vises ikke længere");
 
   let r = await call("get_household", {});
   assert.deepEqual(r.out.kan_laves_nu, ["Pasta med tomat"], "laksesuppen mangler laks");
@@ -478,4 +519,125 @@ assert.deepEqual(P.lunchDays("2026-12-18"), ["2026-12-18"]);
   assert.equal(saves, s3, "intet gemt → ingen skrivning");
 }
 
-console.log("ok – navnematch, ugeplan, madpakker, priser, push og MCP-værktøjerne plan_meal og set_prices virker");
+// ------------------------------------- kan_laves_nu og "cooked" med kerneord (eksemplet fra Stegte ris)
+{
+  let db = {
+    family: [{ id: "a", name: "A", allergies: ["aeg", "maelk"] }, { id: "f", name: "Far", allergies: [] }],
+    inventory: [
+      item({ id: "nak", name: "Nakkekotelet-strimler, marinerede (til stegte ris)", qty: 400, unit: "g", location: "Køleskab" }),
+      item({ id: "jas", name: "Jasminris, kogte (til stegte ris)", qty: 600, unit: "g", location: "Køleskab" }),
+      item({ id: "ært", name: "Ærter, fine (Änglamark, øko, frost)", qty: 450, unit: "g", location: "Fryser" }),
+      item({ id: "soja", name: "Sojasauce (øko, ØGØ, 250 ml)", qty: 250, unit: "ml" }),
+      item({ id: "kglas", name: "Kartofler på glas", qty: 1, unit: "glas" }),
+    ],
+    saved_recipes: [
+      { id: "sr", title: "Stegte ris med nakkekoteletter", ingredients: [
+        { name: "Nakkekoteletter", amount: "400 g" }, { name: "Jasminris", amount: "500 g" }, { name: "Ærter", amount: "200 g" },
+        { name: "Sojasauce", amount: "3 spsk" }, { name: "Salt og peber", amount: "efter smag" },
+      ], steps: [] },
+      { id: "kar", title: "Kartoffelsalat", ingredients: [{ name: "Kartofler", amount: "1 kg" }], steps: [] },
+      { id: "om", title: "Omelet", ingredients: [{ name: "Æg", amount: "6 stk" }, { name: "Mælk", amount: "1 dl" }], steps: [] },
+      { id: "fl", title: "Fiskefrikadeller med ris", ingredients: [{ name: "Fiskefrikadeller", amount: "8 stk" }], steps: [] },
+    ],
+    settings: { undgaa: [{ name: "Palmeolie", aliases: [] }] },
+  };
+  let saves = 0;
+  const store = { load: async () => structuredClone(db), save: async (s) => { db = structuredClone(s); saves++; } };
+  let rpcId = 100;
+  const call = async (name, args) => {
+    const r = (await handleRpc({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }, store)).result;
+    let out = r.content[0].text;
+    try { out = JSON.parse(out); } catch { /* ren tekst */ }
+    return { out, isError: r.isError };
+  };
+
+  let r = await call("get_household", {});
+  assert.deepEqual(r.out.kan_laves_nu, ["Stegte ris med nakkekoteletter"], "kartoffelsalaten kan ikke laves med kartofler på glas");
+
+  // "cooked": Claude trækker fra med opskriftens egne navne.
+  r = await call("update_inventory", { cooked: "Stegte ris med nakkekoteletter", changes: [
+    { name: "Nakkekoteletter", used_qty: 400 }, { name: "Jasminris", used_qty: 500 }, { name: "Ærter", used_qty: 200 },
+    { name: "Kartofler", used_qty: 1 },
+  ] });
+  assert.deepEqual(r.out.opdateret, [
+    "Nakkekotelet-strimler, marinerede (til stegte ris): brugt op", "Jasminris, kogte (til stegte ris): 100 g tilbage",
+    "Ærter, fine (Änglamark, øko, frost): 250 g tilbage",
+  ]);
+  assert.deepEqual(r.out.ikke_fundet, ["Kartofler"], "kartofler på glas må ikke trækkes fra som friske kartofler");
+  assert.equal(db.inventory.find((i) => i.id === "kglas").qty, 1);
+  r = await call("get_household", {});
+  assert.deepEqual(r.out.kan_laves_nu, [], "nu mangler nakkekoteletterne");
+
+  // ------------------------------------------------------------ update_mealplan
+  r = await call("update_mealplan", { date: day(1), meal: "aftensmad", title: "stegte ris med nakkekoteletter" });
+  assert.equal(r.isError, false);
+  assert.deepEqual([r.out.planlagt, r.out.maaltid, r.out.gemt_opskrift, r.out.erstattede], ["Stegte ris med nakkekoteletter", "Aftensmad", true, null]);
+  assert.deepEqual([r.out.allergi_advarsel, r.out.undgaa_advarsel, r.out.tjekket_for], [[], [], ["A", "Far"]]);
+  assert.deepEqual(r.out.mangler, ["Nakkekoteletter"]);
+  assert.equal(db.plan[0].recipe_id, "sr");
+
+  // Allergiadvarsel for den gemte opskrift – men kun for dem, der spiser med.
+  r = await call("update_mealplan", { date: day(2), title: "Omelet" });
+  assert.equal(r.isError, false, "planlægges med en advarsel, ligesom de andre værktøjer");
+  assert.ok(r.out.allergi_advarsel.some((w) => w.includes("Æg (A)")) && r.out.allergi_advarsel.some((w) => w.includes("Mælk")));
+  r = await call("update_mealplan", { date: day(2), title: "Omelet", eaters: ["far"] });
+  assert.deepEqual([r.out.allergi_advarsel, r.out.tjekket_for, r.out.erstattede], [[], ["Far"], null]);
+  assert.equal((await call("update_mealplan", { date: day(2), title: "Omelet", eaters: ["Ukendt"] })).isError, true);
+
+  // Fritekst tjekkes på titlen, og undgå-listen giver undgaa_advarsel.
+  r = await call("update_mealplan", { date: day(3), meal: "Frokost", title: "Rejesalat med palmeolie" });
+  assert.deepEqual([r.out.gemt_opskrift, r.out.mangler], [false, null]);
+  assert.deepEqual(r.out.undgaa_advarsel, [{ tekst: "Rejesalat med palmeolie", rammer: ["Palmeolie"] }]);
+  r = await call("update_mealplan", { date: day(3), meal: "Frokost", title: "Fiskefrikadeller med ris" });
+  assert.equal(r.out.erstattede, "Rejesalat med palmeolie");
+
+  // Flyt: samme ret og opskrift, ny dag/måltid. Står der noget, erstattes det.
+  r = await call("update_mealplan", { date: day(1), move_to_date: day(4) });
+  assert.deepEqual([r.out.flyttet, r.out.til, r.out.erstattede], ["Stegte ris med nakkekoteletter", { dato: day(4), maaltid: "Aftensmad" }, null]);
+  assert.equal(db.plan.find((x) => x.date === day(4)).recipe_id, "sr");
+  assert.ok(!db.plan.some((x) => x.date === day(1)));
+  r = await call("update_mealplan", { date: day(4), move_to_date: day(2) });
+  assert.equal(r.out.erstattede, "Omelet");
+  r = await call("update_mealplan", { date: day(2), move_to_meal: "Frokost" });
+  assert.deepEqual(r.out.til, { dato: day(2), maaltid: "Frokost" });
+
+  r = await call("get_household", {});
+  assert.deepEqual(r.out.ugeplan[2].maaltider, [{ maaltid: "Frokost", ret: "Stegte ris med nakkekoteletter" }]);
+  assert.deepEqual(r.out.ugeplan[3].maaltider, [{ maaltid: "Frokost", ret: "Fiskefrikadeller med ris" }]);
+
+  // Fjern, og fejl der ikke gemmes.
+  r = await call("update_mealplan", { date: day(3), meal: "frokost", remove: true });
+  assert.deepEqual([r.out.fjernet, r.out.dagen_nu], ["Fiskefrikadeller med ris", []]);
+  const s0 = saves;
+  for (const bad of [
+    { date: day(3), meal: "Frokost", remove: true }, { date: day(5), move_to_date: day(6) }, { date: day(2), meal: "Brunch", title: "Pizza" },
+    { date: day(2) }, { date: "snart", title: "Pizza" }, { date: day(2), meal: "Frokost", move_to_date: "i morgen" },
+  ]) assert.equal((await call("update_mealplan", bad)).isError, true, JSON.stringify(bad));
+  assert.equal(saves, s0, "fejl gemmes ikke");
+  assert.ok(db.plan.some((x) => x.date === day(2) && x.meal === "Frokost"), "et mislykket flyt mister ikke måltidet");
+
+  // Det gamle navn virker stadig for Claude-klienter, der har det gemt.
+  r = await call("plan_meal", { date: day(5), title: "Pizza" });
+  assert.deepEqual([r.isError, r.out.planlagt], [false, "Pizza"]);
+
+  // ------------------------------------------------------------ update_favorites
+  r = await call("update_favorites", { add: ["stegte ris", "Omelet"], remove: [] });
+  assert.deepEqual([r.out.tilfoejet, r.out.favoritter, r.out.ikke_fundet], [["Stegte ris med nakkekoteletter", "Omelet"], ["Stegte ris med nakkekoteletter", "Omelet"], []]);
+  r = await call("update_favorites", { remove: ["omelet"], add: ["Lasagne"] });
+  assert.deepEqual([r.out.fjernet, r.out.ikke_fundet, r.out.favoritter], [["Omelet"], ["Lasagne"], ["Stegte ris med nakkekoteletter"]]);
+  assert.ok(r.out.gemte_opskrifter.includes("Omelet"), "ukendt navn → listen over gemte opskrifter");
+  r = await call("get_household", {});
+  assert.deepEqual(r.out.favoritter, ["Stegte ris med nakkekoteletter"]);
+  const s1 = saves;
+  assert.equal((await call("update_favorites", {})).isError, true);
+  r = await call("update_favorites", { add: ["Lasagne"] });
+  assert.equal(saves, s1, "intet fundet → ingen skrivning");
+  r = await call("set_recipe_favorite", { title: "Omelet" });
+  assert.deepEqual(r.out.favoritter, ["Stegte ris med nakkekoteletter", "Omelet"], "det gamle navn virker stadig");
+
+  const init = await handleRpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, store);
+  assert.ok(init.result.instructions.includes("update_mealplan") && init.result.instructions.includes("update_favorites"));
+  assert.ok(!init.result.instructions.includes("plan_meal") && !init.result.instructions.includes("set_recipe_favorite"));
+}
+
+console.log("ok – navnematch (kerneord), ugeplan, madpakker, priser, push og MCP-værktøjerne update_mealplan, update_favorites og set_prices virker");

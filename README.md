@@ -9,7 +9,7 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
   Varerne vises som kort med plus/minus. Faste varer med et minimum kommer selv på indkøbslisten.
 - **Opskrifter** – forslag ud fra lageret, hvor varer der udløber snart bruges først (kræver AI-nøgle,
   ellers spørger man Claude). "Lavet" trækker forbruget fra lageret. Gemte opskrifter kan markeres som
-  ❤️ favoritter, der vises først og har deres egen fane; Claude kan gøre det samme med `set_recipe_favorite`.
+  ❤️ favoritter, der vises først og har deres egen fane; Claude kan gøre det samme med `update_favorites`.
 - **Indkøb** – samlet liste med søge-link til Bilka ToGo pr. vare og en færdig besked til Claude med
   [HandleMCP](https://handlemcp.dk/bilkatogo-api/), som kan fylde kurven. Man bestiller og betaler selv.
 - **Allergier** – de 14 EU-allergener plus fritekst pr. familiemedlem. Opskrifter tjekkes to gange:
@@ -17,7 +17,10 @@ Bilka ToGo klar – med hensyn til familiens allergier hele vejen. Kører på ht
 - **Tilbagekaldte produkter** – Fødevarestyrelsens tilbagekald holdes op mod lageret og allergierne.
 - **Claude** – samme data kan bruges fra Claude som brugerdefineret connector (MCP).
 - **Ugeplan** – 7 dage frem med aftensmad (og evt. frokost/morgenmad). Gemte opskrifter kobles til lageret, som det er nu,
-  så man ser hvad der mangler, og ét tryk lægger det på indkøbslisten. Claude kan planlægge med `plan_meal`.
+  så man ser hvad der mangler, og ét tryk lægger det på indkøbslisten. Claude kan tilføje, flytte og fjerne måltider med `update_mealplan` (allergitjekket mod dem, der spiser med).
+- **Lagermatch** – opskrifternes ingredienser findes på lageret ud fra kerneordet: tekst i parentes og ord som "kogte",
+  "marinerede", "øko" og "frost" ignoreres, og ental/flertal og sammensatte ord er samme vare ("Nakkekoteletter" ~
+  "Marinerede nakkekotelet-strimler"). "På glas", "dåse", "tørrede" og "syltet" er derimod en anden vare.
 - **Alder** – fødselsår (valgfrit) på familiemedlemmer. Alderen sendes med til Gemini og Claude, så retter og
   madpakker passer til, hvem der spiser. Til børn under 5 år sorteres hele nødder fra madpakkerne.
 - **Madpakker** – forslag til hverdagene ud fra lageret (brød, pålæg, frugt & grønt, snack) uden AI, allergitjekket

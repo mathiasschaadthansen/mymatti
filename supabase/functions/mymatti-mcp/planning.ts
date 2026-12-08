@@ -3,36 +3,89 @@ import * as L from "./logic.ts";
 import type { Any, Profile, State } from "./logic.ts";
 
 // ------------------------------------------------------------ navnematch
-const STOP = new Set(["øko", "økologisk", "økologiske", "frisk", "friske", "fersk", "ferske", "dansk", "danske", "store", "små",
-  "stk", "med", "uden", "til", "eller", "evt", "fx", "pakke", "pose", "dåse", "glas"]);
+// Ord, der beskriver varen, men ikke gør den til en anden vare: "Marinerede nakkekotelet-strimler" er nakkekoteletter,
+// og "Jasminris, kogte" er jasminris. Tekst i parentes ignoreres helt.
+const STOP = new Set([
+  "øko", "økologisk", "økologiske", "frisk", "friske", "fersk", "ferske", "dansk", "danske", "store", "små", "stor", "lille",
+  "stk", "med", "uden", "til", "eller", "evt", "fx", "pakke", "pose", "åbnet", "ekstra", "fine", "hel", "hele",
+  "kogt", "kogte", "marineret", "marinerede", "blancheret", "blancherede",
+  "frost", "frossen", "frosne", "frosset", "frysevarer", "hjemmelavet", "hjemmelavede", "hjemmebagt", "hjemmebagte",
+  "hjemmefrosne", "strimler", "strimmel", "tern", "skiver", "stykker", "bidder",
+]);
+// Ord, der gør varen til en anden vare: "Kartofler på glas" er ikke friske kartofler. Begge navne skal have de samme.
+const FORMS = new Map([
+  ["glas", "glas"], ["dåse", "dåse"], ["dåser", "dåse"], ["konserves", "dåse"], ["syltet", "syltet"], ["syltede", "syltet"],
+  ["tørret", "tørret"], ["tørrede", "tørret"], ["pulver", "pulver"],
+  ["stegt", "stegt"], ["stegte", "stegt"], ["ristet", "stegt"], ["ristede", "stegt"],
+]);
 
 /** Små bogstaver uden parenteser og tegn: "Flåede tomater (øko)" → "flåede tomater". */
 export function normName(s: unknown): string {
   return String(s ?? "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
 }
-const stem = (w: string) => (w.length > 5 ? w.replace(/(erne|ene|er|e|r)$/, "") : w);
-const words = (s: string) => normName(s).split(" ").filter((w) => w.length >= 3 && !STOP.has(w)).map(stem);
+
+/** Ental og flertal bliver ens: "nakkekoteletter" og "nakkekotelet" → "nakekotelet", "kartofler" og "kartoffel" → "kartofl". */
+export function stem(w: string): string {
+  let s = w;
+  const m = /(erne|ene|er|el|e|r)$/.exec(s);
+  if (m && s.length - m[0].length >= 3) s = s.slice(0, m.index) + (m[0] === "el" ? "l" : "");
+  return s.replace(/(\p{L})\1+/gu, "$1");
+}
+const raw = (s: string) => normName(s).split(" ").filter(Boolean);
+const words = (s: string) => raw(s).filter((w) => w.length >= 3 && !STOP.has(w) && !FORMS.has(w)).map(stem);
+const forms = (s: string) => [...new Set(raw(s).map((w) => FORMS.get(w)).filter(Boolean))].sort().join(",");
+const CUTS = [...STOP].filter((w) => w.length >= 4).map(stem);
+
+/** Er ordet et sammensat ord med kerneordet: "cherrytomat" ~ "tomat", "nakkekoteletstriml" ~ "nakekotelet". */
+function compound(word: string, core: string): boolean {
+  if (core.length < 5 || word.length <= core.length) return false;
+  return word.endsWith(core) || (word.startsWith(core) && CUTS.includes(word.slice(core.length)));
+}
 
 /** Passer navnet a (fx en ingrediens) på navnet b (fx en lagervare)? Hellere for strengt end for løst. */
 export function sameThing(a: string, b: string): boolean {
   const na = normName(a), nb = normName(b);
   if (!na || !nb) return false;
   if (na === nb) return true;
+  if (forms(a) !== forms(b)) return false;
   const wa = words(a), wb = words(b);
   if (!wa.length || !wb.length) return false;
   const has = (list: string[], w: string) => list.includes(w);
-  // "Flåede tomater" passer på "Flåede tomater, hakkede", og "Kyllingebryst" på "Kyllingebryst i strimler".
+  // "Flåede tomater" passer på "Flåede tomater, hakkede", og "Nakkekoteletter" på "Marinerede nakkekotelet-strimler".
   if (wa.every((w) => has(wb, w)) || wb.every((w) => has(wa, w))) return true;
   // Sammensatte ord: "tomater" i "cherrytomater". Kun lange ord, så "løg" ikke rammer "hvidløg".
-  if (wa.length === 1 && wa[0].length >= 5) return wb.some((w) => w.length > wa[0].length && w.endsWith(wa[0]));
-  return false;
+  return (wa.length === 1 && wb.some((w) => compound(w, wa[0]))) || (wb.length === 1 && wa.some((w) => compound(w, wb[0])));
 }
 
 /** Lagervaren (med noget tilbage), der passer på navnet. Den, der udløber først, vælges. */
 export function findStock(name: string, inventory: Any[]): Any | null {
-  const hits = inventory.filter((i) => i.qty > 0 && sameThing(name, i.name));
-  hits.sort((a, b) => (L.daysLeft(a) ?? 9999) - (L.daysLeft(b) ?? 9999));
-  return hits.find((i) => normName(i.name) === normName(name)) ?? hits[0] ?? null;
+  return matchItem(name, inventory.filter((i) => i.qty > 0));
+}
+
+/**
+ * Lagervaren, der passer på navnet – også en fast vare på 0. Samme navn vinder, så en vare med noget tilbage,
+ * og ellers den, der udløber først. Bruges, når Claude retter eller trækker fra lageret med et navn.
+ */
+export function matchItem(name: string, inventory: Any[]): Any | null {
+  const hits = inventory.filter((i) => sameThing(name, i.name));
+  const exact = normName(name);
+  hits.sort((a, b) => Number(normName(b.name) === exact) - Number(normName(a.name) === exact) ||
+    Number(b.qty > 0) - Number(a.qty > 0) || (L.daysLeft(a) ?? 9999) - (L.daysLeft(b) ?? 9999));
+  return hits[0] ?? null;
+}
+
+/** Ting, en opskrift må antage er i huset (som i AI-prompten). */
+const ASSUMED = /^(salt|peber|salt og peber|vand|koldt vand|varmt vand|kogende vand)$/;
+
+/** Ingredienserne, der ikke er på lager (salt, peber og vand antages at være i huset). */
+export function missingFor(recipe: Any, inventory: Any[]): string[] {
+  return relinkRecipe(recipe, inventory).ingredients
+    .filter((i: Any) => !i.in_stock && !ASSUMED.test(normName(i.name))).map((i: Any) => String(i.name));
+}
+
+/** Kan opskriften laves med det, der er på lager nu? */
+export function canMakeNow(recipe: Any, inventory: Any[]): boolean {
+  return (recipe.ingredients ?? []).length > 0 && missingFor(recipe, inventory).length === 0;
 }
 
 /** Hvor meget af lagervaren en mængde som "400 g" svarer til – i varens egen enhed. */
