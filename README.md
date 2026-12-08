@@ -80,6 +80,7 @@ Adressen er hemmelig: alle med den kan læse og rette husstandens data.
 DEMO=1 node scripts/dev-server.mjs   # siden og API'et lokalt på http://localhost:8788 (data i hukommelsen)
 node tests/api_test.mjs              # API-handlingerne
 node tests/mcp_test.mjs              # Claude-værktøjerne, og at allergireglerne stemmer med Python
+node tests/ai_test.mjs               # AI-kaldet: kort tænkning, fallback og tidsgrænse
 node tests/rules_test.mjs            # undgå-listen og at allergitjekket er uændret
 node tests/planning_test.mjs         # ugeplan, madpakker, priser og navnematch
 node tests/push_test.mjs             # Web Push-kryptering, VAPID og push-beskeder

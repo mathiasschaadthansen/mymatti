@@ -7,30 +7,73 @@ export class AIError extends Error {}
 
 const MODEL_DEFAULT = "gemini-flash-lite-latest";
 
+/** Hele AI-kaldet skal være færdigt i god tid før serverens grænse på 150 sekunder. */
+const DEADLINE_MS = 110_000;
+
+/** Kort, fast tænkning: de nyeste Flash-modeller tænker ellers så længe, at serverens tidsgrænse rammes. */
+const thinkingFor = (model: string) => (/lite/.test(model) ? null : { thinkingLevel: "low" });
+
+/** Tid, der holdes fri til lite-modellen, hvis den valgte model er overbelastet eller for langsom. */
+const FALLBACK_MS = 30_000;
+const RETRY = [429, 500, 502, 503, 504];
+
 async function call(key: string, model: string, parts: Any[], schema: Any, temperature: number): Promise<Any[]> {
   if (!key) throw new AIError("AI er ikke sat op endnu. Lager og indkøb virker stadig.");
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model || MODEL_DEFAULT}:generateContent`;
-  const body = JSON.stringify({
-    contents: [{ role: "user", parts }],
-    generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema },
-  });
-  let resp: Response | null = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const first = model || MODEL_DEFAULT;
+  // Den valgte model først. Er den overbelastet eller for langsom, bruges den hurtige lite-model i stedet.
+  const queue = first === MODEL_DEFAULT ? [first, first] : [first, MODEL_DEFAULT, MODEL_DEFAULT];
+  const noThinking = new Set<string>();
+  const started = Date.now();
+  let resp: Response | null = null, timedOut = false;
+  for (let i = 0; i < queue.length; i++) {
+    const name = queue[i];
+    const left = DEADLINE_MS - (Date.now() - started);
+    if (left < 5_000) break;
+    const thinking = noThinking.has(name) ? null : thinkingFor(name);
+    const hasBackup = queue.slice(i + 1).some((m) => m !== name);
+    const limit = hasBackup ? Math.max(left - FALLBACK_MS, 5_000) : left;
+    resp = null;
     try {
-      resp = await fetch(url, { method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body });
-    } catch (_err) {
-      if (attempt) throw new AIError("Kunne ikke få forbindelse til AI-tjenesten. Prøv igen.");
+      resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${name}:generateContent`, {
+        method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema, ...(thinking ? { thinkingConfig: thinking } : {}) },
+        }),
+        signal: AbortSignal.timeout(limit),
+      });
+    } catch (err) {
+      timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+      console.error("ai: intet svar", name, Math.round((Date.now() - started) / 1000) + "s", timedOut ? "timeout" : String(err));
+      // Et langsomt svar fra lite-modellen bliver ikke hurtigere af at prøve igen.
+      if (timedOut && !hasBackup) break;
+      if (timedOut) i = queue.indexOf(MODEL_DEFAULT) - 1;
       continue;
     }
-    if (![429, 500, 502, 503, 504].includes(resp.status)) break;
-    await new Promise((r) => setTimeout(r, 1500));
+    console.log("ai:", name, resp.status, Math.round((Date.now() - started) / 1000) + "s");
+    // En ældre model, der ikke kender tænke-indstillingen: prøv samme model igen uden.
+    if (resp.status === 400 && thinking) {
+      const text = await resp.text();
+      if (/thinking/i.test(text)) { noThinking.add(name); queue.splice(i + 1, 0, name); continue; }
+      console.error("ai: 400", text.slice(0, 300));
+      break;
+    }
+    if (!RETRY.includes(resp.status)) break;
+    await resp.body?.cancel().catch(() => {});
+    if (queue[i + 1] === name) await new Promise((r) => setTimeout(r, 1500));
   }
-  if (resp?.status === 402) throw new AIError("Der er ikke flere penge på Gemini-kontoen.");
-  if (resp?.status === 429) throw new AIError("AI-tjenestens gratis kvote er brugt for nu. Prøv igen senere.");
-  if (!resp || resp.status !== 200) throw new AIError(`AI-tjenesten svarede med fejl ${resp?.status ?? "?"}. Prøv igen om lidt.`);
+  if (!resp) {
+    throw new AIError(timedOut ? "AI-tjenesten svarede ikke i tide. Prøv igen, eller vælg færre forslag."
+      : "Kunne ikke få forbindelse til AI-tjenesten. Prøv igen.");
+  }
+  if (resp.status === 402) throw new AIError("Der er ikke flere penge på Gemini-kontoen.");
+  if (resp.status === 429) throw new AIError("AI-tjenestens gratis kvote er brugt for nu. Prøv igen senere.");
+  if (resp.status === 503) throw new AIError("AI-tjenesten er overbelastet lige nu. Prøv igen om lidt.");
+  if (resp.status !== 200) throw new AIError(`AI-tjenesten svarede med fejl ${resp.status}. Prøv igen om lidt.`);
   try {
     const data = await resp.json();
-    const text = data.candidates[0].content.parts.map((p: Any) => p.text ?? "").join("");
+    // Tænkning kan komme som egne dele (thought: true); kun svaret skal bruges.
+    const text = data.candidates[0].content.parts.filter((p: Any) => !p.thought).map((p: Any) => p.text ?? "").join("");
     const parsed = JSON.parse(text);
     if (!Array.isArray(parsed)) throw new Error("not a list");
     return parsed.filter((x) => x && typeof x === "object");
